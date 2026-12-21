@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MiPay HCE</string>
+    <string name="module_description">将任意 HCE 服务注入小米 MiPay 双击电源键选卡页面，动态接管 NFCC 路由并在选中时将 APDU 转发至对应 HCE 服务。</string>
+
+    <!-- Navigation & Top Bar -->
+    <string name="action_rescan_hce">重新扫描 HCE 服务</string>
+    <string name="tab_added_cards">已添加卡面</string>
+    <string name="tab_hce_scanner">HCE 服务扫描</string>
+    <string name="status_xposed_api">API %1$d</string>
+    <string name="status_xposed_inactive">未激活</string>
+
+    <!-- Added Cards Tab -->
+    <string name="empty_cards_title">尚未添加 HCE 卡面</string>
+    <string name="empty_cards_desc">扫描手机中支持 HCE 的应用，自定义卡面后即可出现在双击电源键的 MiPay 选卡页面。</string>
+    <string name="action_go_to_scanner">去扫描 HCE 服务</string>
+    <string name="card_status_enabled">已在 MiPay 选卡页启用</string>
+    <string name="card_status_disabled">已停用（不会注入）</string>
+    <string name="action_edit_card">编辑卡面</string>
+    <string name="action_delete_card">删除卡面</string>
+    <string name="card_untitled">未命名卡片</string>
+    <string name="card_badge_hce">HCE</string>
+    <string name="card_aid_count">%1$d 个 AID</string>
+
+    <!-- HCE Scanner Tab -->
+    <string name="search_placeholder">搜索应用、包名、服务或 AID</string>
+    <string name="action_clear">清除</string>
+    <string name="scanning_hce_services">正在扫描设备中的 HCE 服务…</string>
+    <string name="scanner_empty_none">未发现支持 HCE 的应用服务</string>
+    <string name="scanner_empty_no_match">没有匹配「%1$s」的结果</string>
+    <string name="scanner_found_count">共扫描到 %1$d 个 HCE 服务</string>
+    <string name="category_payment">Payment</string>
+    <string name="category_other">Other</string>
+    <string name="action_add_another">再添加一张</string>
+    <string name="action_add_to_mipay">添加到 MiPay</string>
+
+    <!-- Card Editor Bottom Sheet -->
+    <string name="editor_title_edit">编辑卡面</string>
+    <string name="editor_title_add">添加到 MiPay 刷卡页</string>
+    <string name="editor_card_name_label">卡面名称</string>
+    <string name="editor_pick_cover">选择卡面图片</string>
+    <string name="editor_clear_cover">清除图片</string>
+    <string name="editor_accent_color_title">默认渐变主题色</string>
+    <string name="editor_save_changes">保存修改</string>
+
+    <!-- Feedback Messages -->
+    <string name="msg_cover_read_failed">无法读取所选图片</string>
+    <string name="msg_card_name_empty">请输入卡面名称</string>
+    <string name="msg_card_updated">卡面已更新并同步</string>
+    <string name="msg_card_added">已添加到 MiPay 刷卡页</string>
+    <string name="msg_card_removed">已移除「%1$s」</string>
+</resources>

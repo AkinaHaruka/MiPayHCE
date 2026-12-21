@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MiPay HCE</string>
+    <string name="module_description">Inject any HCE service into Xiaomi MiPay double-press power button card picker, dynamically hijack NFCC routing to Host, and forward APDUs to the selected HCE service.</string>
+
+    <!-- Navigation & Top Bar -->
+    <string name="action_rescan_hce">Rescan HCE services</string>
+    <string name="tab_added_cards">Cards</string>
+    <string name="tab_hce_scanner">HCE Scanner</string>
+    <string name="status_xposed_api">API %1$d</string>
+    <string name="status_xposed_inactive">Inactive</string>
+
+    <!-- Added Cards Tab -->
+    <string name="empty_cards_title">No HCE cards added yet</string>
+    <string name="empty_cards_desc">Scan apps on your device that support HCE, customize a card cover, and add it to MiPay\'s double-press power button card picker.</string>
+    <string name="action_go_to_scanner">Scan HCE services</string>
+    <string name="card_status_enabled">Enabled in MiPay card picker</string>
+    <string name="card_status_disabled">Disabled (will not be injected)</string>
+    <string name="action_edit_card">Edit card</string>
+    <string name="action_delete_card">Delete card</string>
+    <string name="card_untitled">Untitled Card</string>
+    <string name="card_badge_hce">HCE</string>
+    <string name="card_aid_count">%1$d AID(s)</string>
+
+    <!-- HCE Scanner Tab -->
+    <string name="search_placeholder">Search app, package, service, or AID</string>
+    <string name="action_clear">Clear</string>
+    <string name="scanning_hce_services">Scanning HCE services…</string>
+    <string name="scanner_empty_none">No HCE services found</string>
+    <string name="scanner_empty_no_match">No matches for \"%1$s\"</string>
+    <string name="scanner_found_count">Found %1$d HCE service(s)</string>
+    <string name="category_payment">Payment</string>
+    <string name="category_other">Other</string>
+    <string name="action_add_another">Add another</string>
+    <string name="action_add_to_mipay">Add to MiPay</string>
+
+    <!-- Card Editor Bottom Sheet -->
+    <string name="editor_title_edit">Edit card cover</string>
+    <string name="editor_title_add">Add to MiPay</string>
+    <string name="editor_card_name_label">Card name</string>
+    <string name="editor_pick_cover">Choose cover image</string>
+    <string name="editor_clear_cover">Clear image</string>
+    <string name="editor_accent_color_title">Default gradient theme</string>
+    <string name="editor_save_changes">Save changes</string>
+
+    <!-- Feedback Messages -->
+    <string name="msg_cover_read_failed">Unable to read the selected image</string>
+    <string name="msg_card_name_empty">Please enter a card name</string>
+    <string name="msg_card_updated">Card updated and synced</string>
+    <string name="msg_card_added">Added to MiPay card picker</string>
+    <string name="msg_card_removed">Removed \"%1$s\"</string>
+</resources>

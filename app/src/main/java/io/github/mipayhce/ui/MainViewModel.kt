@@ -1,0 +1,310 @@
+package io.github.mipayhce.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.mipayhce.R
+import io.github.mipayhce.data.HceScanner
+import io.github.mipayhce.data.HceServiceInfo
+import io.github.mipayhce.data.InjectedHceCard
+import io.github.mipayhce.data.SharedConstants
+import io.github.mipayhce.data.XposedServiceBridge
+import io.github.mipayhce.data.XposedStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+data class EditorState(
+    val editingCard: InjectedHceCard? = null,
+    val targetService: HceServiceInfo? = null,
+    val cardName: String = "",
+    val accentColor: Int = SharedConstants.PRESET_ACCENT_COLORS.first(),
+    val existingCoverFileName: String? = null,
+    val pendingCoverBitmap: Bitmap? = null,
+    val clearCover: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
+
+    val xposedStatus: StateFlow<XposedStatus> = XposedServiceBridge.status
+
+    private val _services = MutableStateFlow<List<HceServiceInfo>>(emptyList())
+    val services: StateFlow<List<HceServiceInfo>> = _services.asStateFlow()
+
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _cards = MutableStateFlow<List<InjectedHceCard>>(emptyList())
+    val cards: StateFlow<List<InjectedHceCard>> = _cards.asStateFlow()
+
+    private val _coverBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val coverBitmaps: StateFlow<Map<String, Bitmap>> = _coverBitmaps.asStateFlow()
+
+    private val _editorState = MutableStateFlow<EditorState?>(null)
+    val editorState: StateFlow<EditorState?> = _editorState.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    init {
+        loadSavedCards()
+        scanServices()
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun scanServices() {
+        if (_isScanning.value) return
+        viewModelScope.launch {
+            _isScanning.value = true
+            val found = withContext(Dispatchers.IO) {
+                HceScanner.scanInstalledServices(appContext)
+            }
+            _services.value = found
+            _isScanning.value = false
+        }
+    }
+
+    private fun loadSavedCards() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                XposedServiceBridge.loadLocalCards(appContext)
+            }
+            _cards.value = loaded
+            val bitmaps = withContext(Dispatchers.IO) {
+                buildMap<String, Bitmap> {
+                    for (card in loaded) {
+                        val fileName = card.coverFileName ?: continue
+                        XposedServiceBridge.loadLocalCoverBitmap(appContext, fileName)?.let { bmp ->
+                            put(fileName, bmp)
+                        }
+                    }
+                }
+            }
+            _coverBitmaps.value = bitmaps
+        }
+    }
+
+    fun openAddEditor(service: HceServiceInfo) {
+        val defaultName = service.serviceLabel.ifBlank { service.appName }
+        val colorIndex = (service.uniqueKey.hashCode() and 0x7FFFFFFF) % SharedConstants.PRESET_ACCENT_COLORS.size
+        _editorState.value = EditorState(
+            targetService = service,
+            cardName = defaultName,
+            accentColor = SharedConstants.PRESET_ACCENT_COLORS[colorIndex]
+        )
+    }
+
+    fun openEditEditor(card: InjectedHceCard) {
+        _editorState.value = EditorState(
+            editingCard = card,
+            cardName = card.cardName,
+            accentColor = card.accentColor,
+            existingCoverFileName = card.coverFileName
+        )
+    }
+
+    fun dismissEditor() {
+        _editorState.value = null
+    }
+
+    fun updateEditorName(name: String) {
+        _editorState.value = _editorState.value?.copy(cardName = name)
+    }
+
+    fun updateEditorAccentColor(color: Int) {
+        _editorState.value = _editorState.value?.copy(accentColor = color)
+    }
+
+    fun clearEditorCover() {
+        _editorState.value = _editorState.value?.copy(
+            pendingCoverBitmap = null,
+            clearCover = true
+        )
+    }
+
+    fun setEditorCoverFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val cropped = withContext(Dispatchers.IO) {
+                decodeAndCenterCrop(uri, SharedConstants.COVER_WIDTH, SharedConstants.COVER_HEIGHT)
+            }
+            if (cropped != null) {
+                _editorState.value = _editorState.value?.copy(
+                    pendingCoverBitmap = cropped,
+                    clearCover = false
+                )
+            } else {
+                _snackbarMessage.value = appContext.getString(R.string.msg_cover_read_failed)
+            }
+        }
+    }
+
+    fun commitEditor() {
+        val state = _editorState.value ?: return
+        val name = state.cardName.trim()
+        if (name.isEmpty()) {
+            _snackbarMessage.value = appContext.getString(R.string.msg_card_name_empty)
+            return
+        }
+
+        viewModelScope.launch {
+            val editing = state.editingCard
+            val service = state.targetService
+            val cardId = editing?.id ?: UUID.randomUUID().toString().replace("-", "").take(16)
+            var finalCoverFileName = if (state.clearCover) null else state.existingCoverFileName
+
+            val updatedBitmaps = _coverBitmaps.value.toMutableMap()
+
+            withContext(Dispatchers.IO) {
+                if (state.clearCover && !state.existingCoverFileName.isNullOrBlank()) {
+                    XposedServiceBridge.deleteCoverImage(appContext, state.existingCoverFileName)
+                    updatedBitmaps.remove(state.existingCoverFileName)
+                }
+                val newBmp = state.pendingCoverBitmap
+                if (newBmp != null) {
+                    val fileName = "cover_${cardId}_${System.currentTimeMillis()}.jpg"
+                    val oldFileName = state.existingCoverFileName
+                    if (XposedServiceBridge.saveCoverImage(appContext, fileName, newBmp)) {
+                        if (!oldFileName.isNullOrBlank() && oldFileName != fileName) {
+                            XposedServiceBridge.deleteCoverImage(appContext, oldFileName)
+                            updatedBitmaps.remove(oldFileName)
+                        }
+                        finalCoverFileName = fileName
+                        updatedBitmaps[fileName] = newBmp
+                    }
+                }
+            }
+
+            val updatedCards = if (editing != null) {
+                _cards.value.map { card ->
+                    if (card.id == editing.id) {
+                        card.copy(
+                            cardName = name,
+                            accentColor = state.accentColor,
+                            coverFileName = finalCoverFileName
+                        )
+                    } else {
+                        card
+                    }
+                }
+            } else if (service != null) {
+                _cards.value + InjectedHceCard(
+                    id = cardId,
+                    cardName = name,
+                    packageName = service.packageName,
+                    serviceClassName = service.serviceClassName,
+                    aids = service.aids,
+                    coverFileName = finalCoverFileName,
+                    accentColor = state.accentColor,
+                    enabled = true
+                )
+            } else {
+                _cards.value
+            }
+
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveCards(appContext, updatedCards)
+            }
+
+            _coverBitmaps.value = updatedBitmaps
+            _cards.value = updatedCards
+            _editorState.value = null
+            _snackbarMessage.value = if (editing != null) {
+                appContext.getString(R.string.msg_card_updated)
+            } else {
+                appContext.getString(R.string.msg_card_added)
+            }
+        }
+    }
+
+    fun toggleCardEnabled(card: InjectedHceCard, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = _cards.value.map {
+                if (it.id == card.id) it.copy(enabled = enabled) else it
+            }
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveCards(appContext, updated)
+            }
+            _cards.value = updated
+        }
+    }
+
+    fun deleteCard(card: InjectedHceCard) {
+        viewModelScope.launch {
+            val updated = _cards.value.filterNot { it.id == card.id }
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveCards(appContext, updated)
+                XposedServiceBridge.deleteCoverImage(appContext, card.coverFileName)
+            }
+            card.coverFileName?.let { name ->
+                _coverBitmaps.value = _coverBitmaps.value - name
+            }
+            _cards.value = updated
+            _snackbarMessage.value = appContext.getString(R.string.msg_card_removed, card.cardName)
+        }
+    }
+
+    private fun decodeAndCenterCrop(uri: Uri, targetW: Int, targetH: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sampleSize = 1
+            while (bounds.outWidth / (sampleSize * 2) >= targetW && bounds.outHeight / (sampleSize * 2) >= targetH) {
+                sampleSize *= 2
+            }
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return null
+
+            val srcW = decoded.width
+            val srcH = decoded.height
+            val targetRatio = targetW.toFloat() / targetH.toFloat()
+            val srcRatio = srcW.toFloat() / srcH.toFloat()
+
+            val srcRect = if (srcRatio > targetRatio) {
+                val cropW = (srcH * targetRatio).toInt().coerceAtLeast(1)
+                val left = (srcW - cropW) / 2
+                Rect(left, 0, left + cropW, srcH)
+            } else {
+                val cropH = (srcW / targetRatio).toInt().coerceAtLeast(1)
+                val top = (srcH - cropH) / 2
+                Rect(0, top, srcW, top + cropH)
+            }
+
+            val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(output)
+            canvas.drawBitmap(decoded, srcRect, Rect(0, 0, targetW, targetH), null)
+            if (decoded !== output) {
+                decoded.recycle()
+            }
+            output
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
