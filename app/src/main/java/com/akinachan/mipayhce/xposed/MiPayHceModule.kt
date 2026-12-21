@@ -1,10 +1,10 @@
-package io.github.mipayhce.xposed
+package com.akinachan.mipayhce.xposed
 
 import android.util.Log
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
-import io.github.mipayhce.data.SharedConstants
+import com.akinachan.mipayhce.data.SharedConstants
 
 class MiPayHceModule : XposedModule() {
 

@@ -1,4 +1,4 @@
-package io.github.mipayhce.xposed
+package com.akinachan.mipayhce.xposed
 
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
@@ -18,7 +18,7 @@ import android.os.Messenger
 import android.os.UserHandle
 import android.util.Log
 import io.github.libxposed.api.XposedModule
-import io.github.mipayhce.data.SharedConstants
+import com.akinachan.mipayhce.data.SharedConstants
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.util.ArrayDeque

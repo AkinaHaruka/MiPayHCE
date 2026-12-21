@@ -1,4 +1,4 @@
-package io.github.mipayhce.data
+package com.akinachan.mipayhce.data
 
 import android.content.Context
 import android.graphics.Bitmap

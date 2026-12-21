@@ -14,6 +14,7 @@ An LSPosed module built on **libxposed API 102** with a **Google Material 3 (Jet
 - **MiPay Card Picker Injection**: Injects enabled cards into `com.miui.tsmclient`'s double-press power button UI (`DoubleClickActivity` / `SwipingCardList` / `SlideView`), even when the real MiPay wallet has zero cards.
 - **Dynamic NFCC Routing Hijack & Restore**: Temporarily switches NFCC hardware routing (`defaultRoute`, `defaultIsoDepRoute`, and AID entries) from eSE to HOST (`0x00`) with screen-on unlocked + lockscreen power state (`0x11`) when an injected card is selected, then cleanly restores eSE routing on deselect, switching to a real card, leaving MiPay, or after a 65s safety timeout.
 - **Direct APDU Forwarding**: Intercepts `HostEmulationManager.onHostEmulationData(byte[])` while active and forwards APDUs directly to the target `HostApduService` via `Messenger`, returning responses with `NfcService.sendData(byte[])`.
+- **Native Lockscreen Fingerprint Gate**: Includes a **Settings** tab with a default-enabled option requiring MiPay's native fingerprint verification (`CardInfo.mIsSecure` / `SwitchCardFragment`) when using an HCE service marked `requireDeviceUnlock="true"` on the lock screen.
 - **Material 3 UI & Localization**: Supports Android 12+ dynamic color, light/dark themes, and English / Simplified Chinese XML string resources.
 
 ## Requirements

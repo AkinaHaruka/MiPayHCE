@@ -1,4 +1,4 @@
-package io.github.mipayhce.xposed
+package com.akinachan.mipayhce.xposed
 
 import android.app.Activity
 import android.app.KeyguardManager
@@ -24,8 +24,8 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import io.github.libxposed.api.XposedModule
-import io.github.mipayhce.data.InjectedHceCard
-import io.github.mipayhce.data.SharedConstants
+import com.akinachan.mipayhce.data.InjectedHceCard
+import com.akinachan.mipayhce.data.SharedConstants
 import java.lang.reflect.Modifier
 
 class TsmClientHook(private val module: XposedModule) {

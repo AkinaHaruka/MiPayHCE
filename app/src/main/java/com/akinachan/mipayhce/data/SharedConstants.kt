@@ -1,4 +1,4 @@
-package io.github.mipayhce.data
+package com.akinachan.mipayhce.data
 
 object SharedConstants {
     const val PREFS_GROUP = "mipay_hce_config"
@@ -12,7 +12,7 @@ object SharedConstants {
     const val COVER_WIDTH = 1012
     const val COVER_HEIGHT = 638
 
-    const val ACTION_SET_ACTIVE_HCE = "io.github.mipayhce.ACTION_SET_ACTIVE_HCE"
+    const val ACTION_SET_ACTIVE_HCE = "com.akinachan.mipayhce.ACTION_SET_ACTIVE_HCE"
     const val EXTRA_ACTIVE = "active"
     const val EXTRA_PACKAGE_NAME = "package_name"
     const val EXTRA_SERVICE_NAME = "service_name"

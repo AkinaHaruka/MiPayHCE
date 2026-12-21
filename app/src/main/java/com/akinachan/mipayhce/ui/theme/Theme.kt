@@ -1,4 +1,4 @@
-package io.github.mipayhce.ui.theme
+package com.akinachan.mipayhce.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

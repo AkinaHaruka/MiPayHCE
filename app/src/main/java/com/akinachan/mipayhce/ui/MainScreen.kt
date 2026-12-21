@@ -1,4 +1,4 @@
-package io.github.mipayhce.ui
+package com.akinachan.mipayhce.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -100,11 +100,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.mipayhce.R
-import io.github.mipayhce.data.HceServiceInfo
-import io.github.mipayhce.data.InjectedHceCard
-import io.github.mipayhce.data.SharedConstants
-import io.github.mipayhce.data.XposedStatus
+import com.akinachan.mipayhce.R
+import com.akinachan.mipayhce.data.HceServiceInfo
+import com.akinachan.mipayhce.data.InjectedHceCard
+import com.akinachan.mipayhce.data.SharedConstants
+import com.akinachan.mipayhce.data.XposedStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

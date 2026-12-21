@@ -14,6 +14,7 @@
 - **MiPay 选卡页注入**：将已启用的卡片注入 `com.miui.tsmclient` 双击电源键页面（`DoubleClickActivity` / `SwipingCardList` / `SlideView`）；即使真实 MiPay 卡包为空也可正常显示。
 - **NFCC 硬件路由动态接管与恢复**：选中注入卡时临时将 NFCC 的 `defaultRoute`、`defaultIsoDepRoute` 和目标 AID 表项切换至 HOST（`0x00`、`powerState = 0x11` 亮屏解锁 + 锁屏）；切回真卡、展开卡包、退出页面或超过 65 秒超时后自动恢复 eSE 路由。
 - **底层 APDU 转发**：在接管期间拦截 `HostEmulationManager.onHostEmulationData(byte[])`，通过 `Messenger` 转发至目标 `HostApduService`，并由 `NfcService.sendData(byte[])` 回传响应；未选中注入卡时直接放行，零干扰。
+- **原生锁屏指纹验证**：内置 **设置** 页面，默认启用对标记为 `requireDeviceUnlock="true"` 的 HCE 服务在锁屏使用时复用小米 `com.miui.tsmclient` 原生指纹验证界面与动效。
 - **Material 3 与多语言**：支持 Android 12+ 动态取色、浅色/深色主题，以及简体中文 / 英文 XML 字符串资源。
 
 ## 环境要求

@@ -1,4 +1,4 @@
-package io.github.mipayhce.ui
+package com.akinachan.mipayhce.ui
 
 import android.app.Application
 import android.graphics.Bitmap
@@ -8,13 +8,13 @@ import android.graphics.Rect
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.mipayhce.R
-import io.github.mipayhce.data.HceScanner
-import io.github.mipayhce.data.HceServiceInfo
-import io.github.mipayhce.data.InjectedHceCard
-import io.github.mipayhce.data.SharedConstants
-import io.github.mipayhce.data.XposedServiceBridge
-import io.github.mipayhce.data.XposedStatus
+import com.akinachan.mipayhce.R
+import com.akinachan.mipayhce.data.HceScanner
+import com.akinachan.mipayhce.data.HceServiceInfo
+import com.akinachan.mipayhce.data.InjectedHceCard
+import com.akinachan.mipayhce.data.SharedConstants
+import com.akinachan.mipayhce.data.XposedServiceBridge
+import com.akinachan.mipayhce.data.XposedStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
