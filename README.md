@@ -27,7 +27,7 @@ An LSPosed module built on **libxposed API 102** with a **Google Material 3 (Jet
 
 ## Usage
 
-1. Download and install the APK from [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) (or build from source).
+1. Download and install the APK from [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) or [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce) (or build from source).
 2. Enable **MiPay HCE** in your LSPosed manager and confirm the scope includes:
    - `com.miui.tsmclient`
    - `com.android.nfc`

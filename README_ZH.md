@@ -27,7 +27,7 @@
 
 ## 使用说明
 
-1. 前往 [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) 下载安装 APK（或自行编译）。
+1. 前往 [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) 或 [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce) 下载安装 APK（或自行编译）。
 2. 在 LSPosed 管理器中启用 **MiPay HCE**，确认勾选作用域：
    - `com.miui.tsmclient`
    - `com.android.nfc`
