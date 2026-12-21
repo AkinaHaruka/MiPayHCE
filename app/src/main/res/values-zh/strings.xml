@@ -60,4 +60,10 @@
     <string name="settings_framework_disconnected">未连接（请在 LSPosed 中启用模块）</string>
     <string name="settings_scope_label">作用域</string>
     <string name="badge_unlock_required">需解锁</string>
+    <string name="settings_forced_fp_title">指定必须验证指纹的 HCE 服务</string>
+    <string name="settings_forced_fp_desc">手动指定的 HCE 服务每次使用时都必须通过 MiPay 原生指纹验证，即使未标记需解锁，且不受上方开关影响。</string>
+    <string name="settings_forced_fp_count_none">未指定</string>
+    <string name="settings_forced_fp_count">已指定 %1$d 个服务</string>
+    <string name="settings_forced_fp_sheet_title">选择必须验证指纹的 HCE 服务</string>
+    <string name="badge_forced_fp">必验指纹</string>
 </resources>

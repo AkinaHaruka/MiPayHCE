@@ -24,3 +24,6 @@ local.properties
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Embedded Xposed-Modules-Repo checkout
+com.akinachan.mipayhce/

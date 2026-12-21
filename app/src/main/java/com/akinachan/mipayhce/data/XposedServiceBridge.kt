@@ -10,6 +10,7 @@ import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -111,6 +112,42 @@ object XposedServiceBridge {
         }
     }
 
+    fun loadForcedFpServices(context: Context): Set<String> {
+        val prefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        val raw = prefs.getString(SharedConstants.KEY_FORCED_FP_SERVICES, null)
+        return parseStringSetJson(raw)
+    }
+
+    fun saveForcedFpServices(context: Context, serviceKeys: Set<String>) {
+        val json = JSONArray(serviceKeys.toList()).toString()
+        val localPrefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        localPrefs.edit().putString(SharedConstants.KEY_FORCED_FP_SERVICES, json).apply()
+
+        val service = xposedService ?: return
+        try {
+            val remotePrefs = service.getRemotePreferences(SharedConstants.PREFS_GROUP)
+            remotePrefs.edit().putString(SharedConstants.KEY_FORCED_FP_SERVICES, json).apply()
+            Log.i(TAG, "Synced ${serviceKeys.size} forced-FP service(s) to remote preferences")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to write forcedFpServices to remote preferences", t)
+        }
+    }
+
+    fun parseStringSetJson(json: String?): Set<String> {
+        if (json.isNullOrBlank()) return emptySet()
+        return try {
+            val arr = JSONArray(json)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i, "").trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        } catch (_: Throwable) {
+            emptySet()
+        }
+    }
+
     fun saveCoverImage(context: Context, fileName: String, bitmap: Bitmap): Boolean {
         return try {
             val localFile = getLocalCoverFile(context, fileName)
@@ -155,6 +192,7 @@ object XposedServiceBridge {
         val cards = loadLocalCards(context)
         saveCards(context, cards)
         saveRequireFpWhenLocked(context, loadRequireFpWhenLocked(context))
+        saveForcedFpServices(context, loadForcedFpServices(context))
         val dir = getLocalCoversDir(context)
         val files = dir.listFiles() ?: return
         for (file in files) {

@@ -26,6 +26,7 @@ import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import io.github.libxposed.api.XposedModule
 import com.akinachan.mipayhce.data.InjectedHceCard
 import com.akinachan.mipayhce.data.SharedConstants
+import org.json.JSONArray
 import java.lang.reflect.Modifier
 
 class TsmClientHook(private val module: XposedModule) {
@@ -35,6 +36,9 @@ class TsmClientHook(private val module: XposedModule) {
 
     @Volatile
     private var requireFpWhenLocked: Boolean = true
+
+    @Volatile
+    private var forcedFpServices: Set<String> = emptySet()
 
     private var remotePrefs: SharedPreferences? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -48,7 +52,8 @@ class TsmClientHook(private val module: XposedModule) {
                 coverCache.evictAll()
             }
 
-            SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED -> {
+            SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED,
+            SharedConstants.KEY_FORCED_FP_SERVICES -> {
                 reloadSettings()
             }
         }
@@ -79,14 +84,37 @@ class TsmClientHook(private val module: XposedModule) {
 
     private fun reloadSettings() {
         try {
-            requireFpWhenLocked = remotePrefs?.getBoolean(SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED, true) ?: true
-            module.log(Log.INFO, MiPayHceModule.TAG, "Setting requireFpWhenLocked=$requireFpWhenLocked")
+            val prefs = remotePrefs
+            requireFpWhenLocked = prefs?.getBoolean(SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED, true) ?: true
+            val forcedRaw = prefs?.getString(SharedConstants.KEY_FORCED_FP_SERVICES, null)
+            forcedFpServices = parseStringSetJson(forcedRaw)
+            module.log(
+                Log.INFO,
+                MiPayHceModule.TAG,
+                "Settings loaded: requireFpWhenLocked=$requireFpWhenLocked, forcedFpCount=${forcedFpServices.size}"
+            )
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to reload settings", t)
         }
     }
 
+    private fun parseStringSetJson(json: String?): Set<String> {
+        if (json.isNullOrBlank()) return emptySet()
+        return try {
+            val arr = JSONArray(json)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i, "").trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        } catch (_: Throwable) {
+            emptySet()
+        }
+    }
+
     private fun shouldRequireFingerprint(context: Context?, card: InjectedHceCard): Boolean {
+        if (card.serviceKey in forcedFpServices) return true
         if (!requireFpWhenLocked || !card.requireDeviceUnlock) return false
         val km = context?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
         return km.isKeyguardLocked && km.isKeyguardSecure

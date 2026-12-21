@@ -62,8 +62,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _requireFpWhenLocked = MutableStateFlow(true)
     val requireFpWhenLocked: StateFlow<Boolean> = _requireFpWhenLocked.asStateFlow()
 
+    private val _forcedFpServices = MutableStateFlow<Set<String>>(emptySet())
+    val forcedFpServices: StateFlow<Set<String>> = _forcedFpServices.asStateFlow()
+
     init {
         _requireFpWhenLocked.value = XposedServiceBridge.loadRequireFpWhenLocked(appContext)
+        _forcedFpServices.value = XposedServiceBridge.loadForcedFpServices(appContext)
         loadSavedCards()
         scanServices()
     }
@@ -72,6 +76,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _requireFpWhenLocked.value = enabled
         viewModelScope.launch(Dispatchers.IO) {
             XposedServiceBridge.saveRequireFpWhenLocked(appContext, enabled)
+        }
+    }
+
+    fun toggleForcedFpService(serviceKey: String, forced: Boolean) {
+        val updated = if (forced) {
+            _forcedFpServices.value + serviceKey
+        } else {
+            _forcedFpServices.value - serviceKey
+        }
+        _forcedFpServices.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            XposedServiceBridge.saveForcedFpServices(appContext, updated)
         }
     }
 
@@ -286,14 +302,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCard(card: InjectedHceCard) {
         viewModelScope.launch {
             val updated = _cards.value.filterNot { it.id == card.id }
+            val stillHasService = updated.any { it.serviceKey == card.serviceKey }
+            val updatedForced = if (!stillHasService && card.serviceKey in _forcedFpServices.value) {
+                _forcedFpServices.value - card.serviceKey
+            } else {
+                null
+            }
             withContext(Dispatchers.IO) {
                 XposedServiceBridge.saveCards(appContext, updated)
                 XposedServiceBridge.deleteCoverImage(appContext, card.coverFileName)
+                if (updatedForced != null) {
+                    XposedServiceBridge.saveForcedFpServices(appContext, updatedForced)
+                }
             }
             card.coverFileName?.let { name ->
                 _coverBitmaps.value = _coverBitmaps.value - name
             }
             _cards.value = updated
+            if (updatedForced != null) {
+                _forcedFpServices.value = updatedForced
+            }
             _snackbarMessage.value = appContext.getString(R.string.msg_card_removed, card.cardName)
         }
     }

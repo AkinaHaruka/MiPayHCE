@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -80,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -118,6 +120,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val editorState by viewModel.editorState.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val requireFpWhenLocked by viewModel.requireFpWhenLocked.collectAsState()
+    val forcedFpServices by viewModel.forcedFpServices.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -203,6 +206,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     .padding(innerPadding),
                 cards = cards,
                 coverBitmaps = coverBitmaps,
+                forcedFpServices = forcedFpServices,
                 onToggleEnabled = viewModel::toggleCardEnabled,
                 onEdit = viewModel::openEditEditor,
                 onDelete = viewModel::deleteCard,
@@ -228,7 +232,10 @@ fun MainScreen(viewModel: MainViewModel) {
                     .padding(innerPadding),
                 xposedStatus = xposedStatus,
                 requireFpWhenLocked = requireFpWhenLocked,
-                onRequireFpWhenLockedChange = viewModel::setRequireFpWhenLocked
+                onRequireFpWhenLockedChange = viewModel::setRequireFpWhenLocked,
+                cards = cards,
+                forcedFpServices = forcedFpServices,
+                onToggleForcedFpService = viewModel::toggleForcedFpService
             )
         }
     }
@@ -295,6 +302,7 @@ private fun MiPayCardsTab(
     modifier: Modifier = Modifier,
     cards: List<InjectedHceCard>,
     coverBitmaps: Map<String, Bitmap>,
+    forcedFpServices: Set<String>,
     onToggleEnabled: (InjectedHceCard, Boolean) -> Unit,
     onEdit: (InjectedHceCard) -> Unit,
     onDelete: (InjectedHceCard) -> Unit,
@@ -362,6 +370,7 @@ private fun MiPayCardsTab(
             InjectedCardItem(
                 card = card,
                 coverBitmap = card.coverFileName?.let { coverBitmaps[it] },
+                isForcedFp = card.serviceKey in forcedFpServices,
                 onToggleEnabled = { onToggleEnabled(card, it) },
                 onEdit = { onEdit(card) },
                 onDelete = { onDelete(card) }
@@ -375,6 +384,7 @@ private fun MiPayCardsTab(
 private fun InjectedCardItem(
     card: InjectedHceCard,
     coverBitmap: Bitmap?,
+    isForcedFp: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -415,9 +425,15 @@ private fun InjectedCardItem(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (card.requireDeviceUnlock) {
+                    if (isForcedFp || card.requireDeviceUnlock) {
                         Spacer(Modifier.height(4.dp))
-                        UnlockRequiredBadge()
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (isForcedFp) {
+                                ForcedFingerprintBadge()
+                            } else if (card.requireDeviceUnlock) {
+                                UnlockRequiredBadge()
+                            }
+                        }
                     }
                 }
                 IconButton(onClick = onEdit) {
@@ -988,12 +1004,47 @@ private fun UnlockRequiredBadge() {
 }
 
 @Composable
+private fun ForcedFingerprintBadge() {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Fingerprint,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.badge_forced_fp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
+@Composable
 private fun SettingsTab(
     modifier: Modifier = Modifier,
     xposedStatus: XposedStatus,
     requireFpWhenLocked: Boolean,
-    onRequireFpWhenLockedChange: (Boolean) -> Unit
+    onRequireFpWhenLockedChange: (Boolean) -> Unit,
+    cards: List<InjectedHceCard>,
+    forcedFpServices: Set<String>,
+    onToggleForcedFpService: (String, Boolean) -> Unit
 ) {
+    var showForcedFpSheet by remember { mutableStateOf(false) }
+    val addedServiceKeys = remember(cards) { cards.map { it.serviceKey }.toSet() }
+    val forcedAddedCount = remember(addedServiceKeys, forcedFpServices) {
+        addedServiceKeys.count { it in forcedFpServices }
+    }
+
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -1011,45 +1062,101 @@ private fun SettingsTab(
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onRequireFpWhenLockedChange(!requireFpWhenLocked) }
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = CircleShape,
-                    modifier = Modifier.size(40.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRequireFpWhenLockedChange(!requireFpWhenLocked) }
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Fingerprint,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fingerprint,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_require_fp_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_require_fp_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_require_fp_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.settings_require_fp_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = requireFpWhenLocked,
+                        onCheckedChange = onRequireFpWhenLockedChange
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = requireFpWhenLocked,
-                    onCheckedChange = onRequireFpWhenLockedChange
-                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showForcedFpSheet = true }
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_forced_fp_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_forced_fp_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (forcedAddedCount == 0) {
+                                stringResource(R.string.settings_forced_fp_count_none)
+                            } else {
+                                stringResource(R.string.settings_forced_fp_count, forcedAddedCount)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -1101,6 +1208,191 @@ private fun SettingsTab(
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (showForcedFpSheet) {
+        ForcedFpServicesBottomSheet(
+            cards = cards,
+            forcedFpServices = forcedFpServices,
+            onToggleService = onToggleForcedFpService,
+            onDismiss = { showForcedFpSheet = false }
+        )
+    }
+}
+
+private data class AddedHceServiceItem(
+    val serviceKey: String,
+    val packageName: String,
+    val displayNames: String,
+    val aids: List<String>
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ForcedFpServicesBottomSheet(
+    cards: List<InjectedHceCard>,
+    forcedFpServices: Set<String>,
+    onToggleService: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val context = LocalContext.current
+
+    val addedServices = remember(cards) {
+        cards.groupBy { it.serviceKey }.map { (key, group) ->
+            AddedHceServiceItem(
+                serviceKey = key,
+                packageName = group.first().packageName,
+                displayNames = group.map { it.cardName }.distinct().joinToString(" / "),
+                aids = group.flatMap { it.aids }.distinct()
+            )
+        }
+    }
+
+    val filtered = remember(addedServices, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            addedServices
+        } else {
+            addedServices.filter { item ->
+                item.displayNames.lowercase().contains(q) ||
+                    item.serviceKey.lowercase().contains(q) ||
+                    item.aids.any { it.lowercase().contains(q) }
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_forced_fp_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(12.dp))
+
+            if (addedServices.isNotEmpty()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.search_placeholder)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = stringResource(R.string.action_clear))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (addedServices.isEmpty()) {
+                            stringResource(R.string.empty_cards_title)
+                        } else {
+                            stringResource(R.string.scanner_empty_no_match, query)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filtered, key = { it.serviceKey }) { item ->
+                        val isForced = item.serviceKey in forcedFpServices
+                        val iconBitmap: ImageBitmap? = remember(item.packageName) {
+                            try {
+                                drawableToBitmap(context.packageManager.getApplicationIcon(item.packageName))?.asImageBitmap()
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onToggleService(item.serviceKey, !isForced) }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (iconBitmap != null) {
+                                Image(
+                                    bitmap = iconBitmap,
+                                    contentDescription = item.displayNames,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.Nfc,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.displayNames,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.serviceKey,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = isForced,
+                                onCheckedChange = { onToggleService(item.serviceKey, it) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

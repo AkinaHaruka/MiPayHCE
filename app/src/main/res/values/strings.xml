@@ -60,4 +60,10 @@
     <string name="settings_framework_disconnected">Not connected (enable module in LSPosed)</string>
     <string name="settings_scope_label">Target Scopes</string>
     <string name="badge_unlock_required">Unlock required</string>
+    <string name="settings_forced_fp_title">Always require fingerprint for HCE services</string>
+    <string name="settings_forced_fp_desc">Manually selected services always require MiPay\'s native fingerprint verification before use, regardless of their unlock flag or the toggle above.</string>
+    <string name="settings_forced_fp_count_none">None selected</string>
+    <string name="settings_forced_fp_count">%1$d service(s) selected</string>
+    <string name="settings_forced_fp_sheet_title">Select HCE services</string>
+    <string name="badge_forced_fp">Fingerprint required</string>
 </resources>
