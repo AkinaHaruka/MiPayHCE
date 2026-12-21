@@ -25,7 +25,8 @@ data class InjectedHceCard(
     val aids: List<String>,
     val coverFileName: String? = null,
     val accentColor: Int = SharedConstants.PRESET_ACCENT_COLORS.first(),
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val requireDeviceUnlock: Boolean = false
 ) {
     val syntheticAid: String
         get() = SharedConstants.AID_PREFIX + id
@@ -42,6 +43,7 @@ data class InjectedHceCard(
         put("coverFileName", coverFileName ?: JSONObject.NULL)
         put("accentColor", accentColor)
         put("enabled", enabled)
+        put("requireDeviceUnlock", requireDeviceUnlock)
     }
 
     companion object {
@@ -67,7 +69,8 @@ data class InjectedHceCard(
                 aids = aids,
                 coverFileName = rawCover.takeIf { it.isNotEmpty() && it != "null" },
                 accentColor = obj.optInt("accentColor", SharedConstants.PRESET_ACCENT_COLORS.first()),
-                enabled = obj.optBoolean("enabled", true)
+                enabled = obj.optBoolean("enabled", true),
+                requireDeviceUnlock = obj.optBoolean("requireDeviceUnlock", false)
             )
         }
 

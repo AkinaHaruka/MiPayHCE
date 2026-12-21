@@ -59,9 +59,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _requireFpWhenLocked = MutableStateFlow(true)
+    val requireFpWhenLocked: StateFlow<Boolean> = _requireFpWhenLocked.asStateFlow()
+
     init {
+        _requireFpWhenLocked.value = XposedServiceBridge.loadRequireFpWhenLocked(appContext)
         loadSavedCards()
         scanServices()
+    }
+
+    fun setRequireFpWhenLocked(enabled: Boolean) {
+        _requireFpWhenLocked.value = enabled
+        viewModelScope.launch(Dispatchers.IO) {
+            XposedServiceBridge.saveRequireFpWhenLocked(appContext, enabled)
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -80,7 +91,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 HceScanner.scanInstalledServices(appContext)
             }
             _services.value = found
+            backfillUnlockFlags(found)
             _isScanning.value = false
+        }
+    }
+
+    private suspend fun backfillUnlockFlags(found: List<HceServiceInfo>) {
+        val currentCards = _cards.value
+        if (currentCards.isEmpty()) return
+        val byKey = found.associateBy { it.uniqueKey }
+        var changed = false
+        val updated = currentCards.map { card ->
+            val info = byKey[card.serviceKey]
+            if (info != null && card.requireDeviceUnlock != info.requireDeviceUnlock) {
+                changed = true
+                card.copy(requireDeviceUnlock = info.requireDeviceUnlock)
+            } else {
+                card
+            }
+        }
+        if (changed) {
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveCards(appContext, updated)
+            }
+            _cards.value = updated
         }
     }
 
@@ -215,7 +249,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     aids = service.aids,
                     coverFileName = finalCoverFileName,
                     accentColor = state.accentColor,
-                    enabled = true
+                    enabled = true,
+                    requireDeviceUnlock = service.requireDeviceUnlock
                 )
             } else {
                 _cards.value

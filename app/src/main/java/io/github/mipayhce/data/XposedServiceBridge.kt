@@ -92,6 +92,25 @@ object XposedServiceBridge {
         }
     }
 
+    fun loadRequireFpWhenLocked(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        return prefs.getBoolean(SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED, true)
+    }
+
+    fun saveRequireFpWhenLocked(context: Context, enabled: Boolean) {
+        val localPrefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        localPrefs.edit().putBoolean(SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED, enabled).apply()
+
+        val service = xposedService ?: return
+        try {
+            val remotePrefs = service.getRemotePreferences(SharedConstants.PREFS_GROUP)
+            remotePrefs.edit().putBoolean(SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED, enabled).apply()
+            Log.i(TAG, "Synced requireFpWhenLocked=$enabled to remote preferences")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to write requireFpWhenLocked to remote preferences", t)
+        }
+    }
+
     fun saveCoverImage(context: Context, fileName: String, bitmap: Bitmap): Boolean {
         return try {
             val localFile = getLocalCoverFile(context, fileName)
@@ -135,6 +154,7 @@ object XposedServiceBridge {
     private fun syncLocalToRemote(context: Context) {
         val cards = loadLocalCards(context)
         saveCards(context, cards)
+        saveRequireFpWhenLocked(context, loadRequireFpWhenLocked(context))
         val dir = getLocalCoversDir(context)
         val files = dir.listFiles() ?: return
         for (file in files) {

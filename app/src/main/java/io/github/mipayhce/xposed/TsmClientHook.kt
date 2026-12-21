@@ -1,6 +1,7 @@
 package io.github.mipayhce.xposed
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -32,15 +33,24 @@ class TsmClientHook(private val module: XposedModule) {
     @Volatile
     private var cachedCards: List<InjectedHceCard> = emptyList()
 
+    @Volatile
+    private var requireFpWhenLocked: Boolean = true
+
     private var remotePrefs: SharedPreferences? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val coverCache = object : LruCache<String, Bitmap>(16) {}
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == SharedConstants.KEY_CARDS_JSON) {
-            reloadCards()
-            coverCache.evictAll()
+        when (key) {
+            SharedConstants.KEY_CARDS_JSON -> {
+                reloadCards()
+                coverCache.evictAll()
+            }
+
+            SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED -> {
+                reloadSettings()
+            }
         }
     }
 
@@ -50,6 +60,7 @@ class TsmClientHook(private val module: XposedModule) {
         hookSwipingCardListConstructor(classLoader)
         hookSwitchCardModelEmptyFallback(classLoader)
         hookSlideViewRender(classLoader)
+        hookCardRequiresFingerprint(classLoader)
         hookCardActivation(classLoader)
         hookDeactivationLifecycle(classLoader)
     }
@@ -59,10 +70,26 @@ class TsmClientHook(private val module: XposedModule) {
             val prefs = module.getRemotePreferences(SharedConstants.PREFS_GROUP)
             remotePrefs = prefs
             prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+            reloadSettings()
             reloadCards()
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to init remote preferences", t)
         }
+    }
+
+    private fun reloadSettings() {
+        try {
+            requireFpWhenLocked = remotePrefs?.getBoolean(SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED, true) ?: true
+            module.log(Log.INFO, MiPayHceModule.TAG, "Setting requireFpWhenLocked=$requireFpWhenLocked")
+        } catch (t: Throwable) {
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to reload settings", t)
+        }
+    }
+
+    private fun shouldRequireFingerprint(context: Context?, card: InjectedHceCard): Boolean {
+        if (!requireFpWhenLocked || !card.requireDeviceUnlock) return false
+        val km = context?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked && km.isKeyguardSecure
     }
 
     private fun reloadCards() {
@@ -83,7 +110,7 @@ class TsmClientHook(private val module: XposedModule) {
         return cachedCards.firstOrNull { it.id == id }
     }
 
-    private fun createSyntheticCardInfo(classLoader: ClassLoader, card: InjectedHceCard): Any? {
+    private fun createSyntheticCardInfo(context: Context?, classLoader: ClassLoader, card: InjectedHceCard): Any? {
         return try {
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
             val ctor = cardInfoClass.getDeclaredConstructor(String::class.java)
@@ -94,6 +121,7 @@ class TsmClientHook(private val module: XposedModule) {
             setField(instance, "mCardName", card.cardName)
             setField(instance, "mHasIssue", true)
             setField(instance, "mCardType", SharedConstants.SYNTHETIC_CARD_TYPE)
+            setField(instance, "mIsSecure", shouldRequireFingerprint(context, card))
 
             val uiInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardUIInfo")
             val uiInfo = uiInfoClass.getDeclaredConstructor().newInstance()
@@ -133,6 +161,7 @@ class TsmClientHook(private val module: XposedModule) {
                     return@intercept chain.proceed()
                 }
                 val args = chain.args.toTypedArray()
+                val ctx = args[0] as? Context
                 val originalList = args[1] as? List<*> ?: emptyList<Any>()
                 val merged = ArrayList<Any?>(originalList.size + enabled.size)
                 val existingAids = HashSet<String>()
@@ -145,7 +174,7 @@ class TsmClientHook(private val module: XposedModule) {
                 }
                 for (card in enabled) {
                     if (card.syntheticAid !in existingAids) {
-                        createSyntheticCardInfo(classLoader, card)?.let { merged.add(it) }
+                        createSyntheticCardInfo(ctx, classLoader, card)?.let { merged.add(it) }
                     }
                 }
                 args[1] = merged
@@ -318,6 +347,39 @@ class TsmClientHook(private val module: XposedModule) {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         return bitmap
+    }
+
+    private fun hookCardRequiresFingerprint(classLoader: ClassLoader) {
+        try {
+            val fragmentClass = classLoader.loadClass("k7.n0")
+            val method = try {
+                fragmentClass.getDeclaredMethod("E7")
+            } catch (_: NoSuchMethodException) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "SwitchCardFragment.E7() not found")
+                return
+            }
+
+            module.hook(method).intercept { chain ->
+                val fragmentObj = chain.thisObject ?: return@intercept chain.proceed()
+                val stackItem = getField(fragmentObj, "H0") ?: return@intercept chain.proceed()
+                val cardInfo = try {
+                    stackItem.javaClass.getDeclaredMethod("a").apply { isAccessible = true }.invoke(stackItem)
+                } catch (_: Throwable) {
+                    getField(stackItem, "f14164a")
+                } ?: return@intercept chain.proceed()
+
+                val aid = getField(cardInfo, "mAid") as? String
+                val injectedCard = findCardByAid(aid) ?: return@intercept chain.proceed()
+
+                val ctx = getFragmentContext(fragmentObj)
+                val needFp = shouldRequireFingerprint(ctx, injectedCard)
+                setField(cardInfo, "mIsSecure", needFp)
+                needFp
+            }
+            module.log(Log.INFO, MiPayHceModule.TAG, "Hooked SwitchCardFragment.E7() for native fingerprint gate")
+        } catch (t: Throwable) {
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SwitchCardFragment.E7()", t)
+        }
     }
 
     private fun hookCardActivation(classLoader: ClassLoader) {

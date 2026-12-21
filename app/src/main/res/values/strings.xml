@@ -49,4 +49,15 @@
     <string name="msg_card_updated">Card updated and synced</string>
     <string name="msg_card_added">Added to MiPay card picker</string>
     <string name="msg_card_removed">Removed \"%1$s\"</string>
+
+    <!-- Settings & Security -->
+    <string name="tab_settings">Settings</string>
+    <string name="settings_section_security">Security &amp; Unlock</string>
+    <string name="settings_require_fp_title">Fingerprint verification on lock screen</string>
+    <string name="settings_require_fp_desc">When an HCE service requires device unlock and the device is locked, require MiPay\'s native fingerprint verification before activating NFC routing.</string>
+    <string name="settings_section_module">Module Status</string>
+    <string name="settings_framework_label">Xposed Framework</string>
+    <string name="settings_framework_disconnected">Not connected (enable module in LSPosed)</string>
+    <string name="settings_scope_label">Target Scopes</string>
+    <string name="badge_unlock_required">Unlock required</string>
 </resources>

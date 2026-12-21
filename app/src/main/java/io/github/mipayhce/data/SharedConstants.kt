@@ -3,6 +3,7 @@ package io.github.mipayhce.data
 object SharedConstants {
     const val PREFS_GROUP = "mipay_hce_config"
     const val KEY_CARDS_JSON = "injected_cards_json"
+    const val KEY_REQUIRE_FP_WHEN_LOCKED = "require_fp_for_unlock_hce"
     const val LOCAL_COVERS_DIR = "covers"
 
     const val AID_PREFIX = "MIPAY_HCE:"
