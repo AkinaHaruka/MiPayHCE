@@ -20,6 +20,12 @@
 固定 UID 仅作用于 ISO 14443-3A 抗冲突 UID，不包含 MIFARE Classic 扇区模拟能力。
 :::
 
+## 无条件 APDU 转发（突破 `SELECT AID` 限制）
+
+按照 Android 原生 HCE 规范，读卡器必须先发送标准的 `SELECT AID` 命令，系统才能根据静态声明的 AID 匹配并路由到对应的 `HostApduService`。这意味着原生 Android HCE 默认无法兼容那些**不使用 AID 进行应用选择**的智能卡系统。
+
+**MiPayHCE 解决了这一限制**：在 MiPay 中选中目标卡片期间，模块会接管底层的 `HostEmulationManager` 与 NFCC 默认路由，将读卡器发来的**所有 ISO-DEP APDU 无条件直接转发**给当前选中的 `HostApduService`，不再要求读卡器预先发送或命中 `SELECT AID`。
+
 ## 进阶阅读
 
 - [扩展 HCE 协议（v1）](/dev/enhance-protocol)：动态多卡、`content://` 卡面、单卡 UID、生物识别与切卡回调。

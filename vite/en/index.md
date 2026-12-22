@@ -27,6 +27,6 @@ features:
     details: Temporarily switches volatile RAM routing to HOST and forwards APDUs while selected, cleanly restoring eSE routing on deselect, exit, or timeout.
   - title: Native Fingerprint Gate
     details: Reuses Xiaomi's native fingerprint prompt for requireDeviceUnlock services and per-service mandatory verification overrides.
-  - title: Material 3 & Localization
-    details: Jetpack Compose UI with Android 12+ dynamic color, light/dark themes, and English / Simplified Chinese strings.
+  - title: Unconditional APDU Forwarding
+    details: Bypasses Android HCE's SELECT AID requirement while active, forwarding all ISO-DEP APDUs directly to support non-AID smart card systems.
 ---

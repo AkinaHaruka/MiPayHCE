@@ -20,6 +20,12 @@ To solve this, MiPayHCE provides **4-, 7-, or 10-byte fixed UID overrides** via 
 Fixed UID only configures the ISO 14443-3A anti-collision UID; it does not provide MIFARE Classic sector emulation.
 :::
 
+## Unconditional APDU Forwarding (No `SELECT AID` Required)
+
+Under standard Android HCE rules, a reader must first send a standard `SELECT AID` command so Android can match the declared AID and route subsequent APDUs to the target `HostApduService`. As a result, stock Android HCE cannot work with smart card systems that **do not use AID-based application selection**.
+
+**MiPayHCE removes this limitation**: while an injected card is active in MiPay, the module hijacks `HostEmulationManager` and NFCC default routing to **unconditionally forward every incoming ISO-DEP APDU** directly to the selected `HostApduService`, without requiring a prior `SELECT AID` match.
+
 ## Next Steps
 
 - [Enhance Protocol (v1)](/en/dev/enhance-protocol): Dynamic multi-card discovery, `content://` covers, per-card UIDs, biometrics, and switch callbacks.

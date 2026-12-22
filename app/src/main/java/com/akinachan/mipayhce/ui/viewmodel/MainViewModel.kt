@@ -2,9 +2,6 @@ package com.akinachan.mipayhce.ui.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Rect
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,13 +9,12 @@ import com.akinachan.mipayhce.R
 import com.akinachan.mipayhce.data.bridge.XposedServiceBridge
 import com.akinachan.mipayhce.data.bridge.XposedStatus
 import com.akinachan.mipayhce.data.constants.SharedConstants
+import com.akinachan.mipayhce.data.media.CoverImageUtils
 import com.akinachan.mipayhce.data.model.HceServiceInfo
 import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.data.model.UidProfile
 import com.akinachan.mipayhce.data.scanner.HceScanner
 import com.akinachan.mipayhce.enhance.EnhanceCard
-import com.akinachan.mipayhce.enhance.EnhanceProtocol
-import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,35 +147,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun backfillEnhancedServices(found: List<HceServiceInfo>) {
-        val current = _enhancedServices.value
-        if (current.isEmpty()) return
-        val byKey = found.associateBy { it.uniqueKey }
-        var changed = false
-        val updated = current.map { svc ->
-            val info = byKey[svc.serviceKey] ?: return@map svc
-            val newAuthority = info.enhanceAuthority ?: svc.enhanceAuthority
-            if (svc.aids != info.aids ||
-                svc.enhanceAuthority != newAuthority ||
-                svc.appName != info.appName ||
-                svc.serviceLabel != info.serviceLabel
-            ) {
-                changed = true
-                svc.copy(
-                    aids = info.aids,
-                    enhanceAuthority = newAuthority,
-                    appName = info.appName,
-                    serviceLabel = info.serviceLabel
-                )
-            } else {
-                svc
-            }
+        val updated = EnhancedServiceManager.backfillMetadata(_enhancedServices.value, found) ?: return
+        withContext(Dispatchers.IO) {
+            XposedServiceBridge.saveEnhancedServices(appContext, updated)
         }
-        if (changed) {
-            withContext(Dispatchers.IO) {
-                XposedServiceBridge.saveEnhancedServices(appContext, updated)
-            }
-            _enhancedServices.value = updated
-        }
+        _enhancedServices.value = updated
     }
 
     private fun loadSavedEnhancedServices() {
@@ -204,19 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        val authority = service.enhanceAuthority
-            ?: EnhanceProtocol.resolveAuthority(service.packageName, null)
-        val colorIndex = (service.uniqueKey.hashCode() and 0x7FFFFFFF) % SharedConstants.PRESET_ACCENT_COLORS.size
-        val config = EnhancedHceServiceConfig(
-            packageName = service.packageName,
-            serviceClassName = service.serviceClassName,
-            appName = service.appName,
-            serviceLabel = service.serviceLabel,
-            enhanceAuthority = authority,
-            aids = service.aids,
-            enabled = true,
-            accentColor = SharedConstants.PRESET_ACCENT_COLORS[colorIndex]
-        )
+        val config = EnhancedServiceManager.createConfig(service)
         viewModelScope.launch {
             val updated = _enhancedServices.value + config
             withContext(Dispatchers.IO) {
@@ -286,31 +246,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun refreshEnhancedServiceCardsInternal(targets: List<EnhancedHceServiceConfig>) {
         val (fetchedCards, fetchedBitmaps) = withContext(Dispatchers.IO) {
-            val cardsMap = HashMap<String, List<EnhanceCard>>()
-            val bitmapsMap = HashMap<String, Bitmap>()
-            for (svc in targets) {
-                val version = EnhanceServiceClient.queryProtocolVersion(
-                    context = appContext,
-                    authority = svc.enhanceAuthority,
-                    serviceName = svc.serviceClassName
-                )
-                if (!EnhanceProtocol.isVersionCompatible(version)) continue
-                val cards = EnhanceServiceClient.queryCards(
-                    context = appContext,
-                    authority = svc.enhanceAuthority,
-                    serviceName = svc.serviceClassName
-                ) ?: continue
-                cardsMap[svc.serviceKey] = cards
-                for (card in cards) {
-                    val uri = card.coverUri ?: continue
-                    if (uri !in bitmapsMap) {
-                        EnhanceServiceClient.decodeCoverFromUri(appContext, uri)?.let { bmp ->
-                            bitmapsMap[uri] = bmp
-                        }
-                    }
-                }
-            }
-            cardsMap to bitmapsMap
+            EnhancedServiceManager.fetchCardsAndCovers(appContext, targets)
         }
         if (fetchedCards.isNotEmpty()) {
             _enhancedCardsByService.value = _enhancedCardsByService.value + fetchedCards
@@ -381,7 +317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setEditorCoverFromUri(uri: Uri) {
         viewModelScope.launch {
             val cropped = withContext(Dispatchers.IO) {
-                decodeAndCenterCrop(uri, SharedConstants.COVER_WIDTH, SharedConstants.COVER_HEIGHT)
+                CoverImageUtils.decodeAndCenterCrop(appContext, uri)
             }
             if (cropped != null) {
                 _editorState.value = _editorState.value?.copy(
@@ -518,32 +454,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbarMessage.value = appContext.getString(R.string.uid_hex_invalid)
             return false
         }
-        val targetCard = _cards.value.firstOrNull { it.id == cardId } ?: return false
-        val serviceKey = targetCard.serviceKey
-        val finalProfileId = profileId ?: UUID.randomUUID().toString().replace("-", "").take(12)
-        val newProfile = UidProfile(
-            id = finalProfileId,
-            name = trimmedName,
-            uidHex = normalizedHex
-        )
-
-        val updated = _cards.value.map { card ->
-            if (card.serviceKey != serviceKey) {
-                card
-            } else {
-                val updatedProfiles = if (profileId != null) {
-                    card.uidProfiles.map { if (it.id == profileId) newProfile else it }
-                } else {
-                    card.uidProfiles + newProfile
-                }
-                val newActiveId = if (card.id == cardId && profileId == null) {
-                    finalProfileId
-                } else {
-                    card.activeUidProfileId
-                }
-                card.copy(uidProfiles = updatedProfiles, activeUidProfileId = newActiveId)
-            }
-        }
+        val updated = UidProfileManager.applySave(_cards.value, cardId, profileId, trimmedName, normalizedHex)
+            ?: return false
         _cards.value = updated
         viewModelScope.launch(Dispatchers.IO) {
             XposedServiceBridge.saveCards(appContext, updated)
@@ -553,17 +465,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteUidProfile(cardId: String, profileId: String) {
-        val targetCard = _cards.value.firstOrNull { it.id == cardId } ?: return
-        val serviceKey = targetCard.serviceKey
-        val updated = _cards.value.map { card ->
-            if (card.serviceKey != serviceKey) {
-                card
-            } else {
-                val remaining = card.uidProfiles.filterNot { it.id == profileId }
-                val activeId = if (card.activeUidProfileId == profileId) null else card.activeUidProfileId
-                card.copy(uidProfiles = remaining, activeUidProfileId = activeId)
-            }
-        }
+        val updated = UidProfileManager.applyDelete(_cards.value, cardId, profileId) ?: return
         _cards.value = updated
         viewModelScope.launch(Dispatchers.IO) {
             XposedServiceBridge.saveCards(appContext, updated)
@@ -596,51 +498,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _forcedFpServices.value = updatedForced
             }
             _snackbarMessage.value = appContext.getString(R.string.msg_card_removed, card.cardName)
-        }
-    }
-
-    private fun decodeAndCenterCrop(uri: Uri, targetW: Int, targetH: Int): Bitmap? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-            var sampleSize = 1
-            while (bounds.outWidth / (sampleSize * 2) >= targetW && bounds.outHeight / (sampleSize * 2) >= targetH) {
-                sampleSize *= 2
-            }
-
-            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val decoded = appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)
-            } ?: return null
-
-            val srcW = decoded.width
-            val srcH = decoded.height
-            val targetRatio = targetW.toFloat() / targetH.toFloat()
-            val srcRatio = srcW.toFloat() / srcH.toFloat()
-
-            val srcRect = if (srcRatio > targetRatio) {
-                val cropW = (srcH * targetRatio).toInt().coerceAtLeast(1)
-                val left = (srcW - cropW) / 2
-                Rect(left, 0, left + cropW, srcH)
-            } else {
-                val cropH = (srcW / targetRatio).toInt().coerceAtLeast(1)
-                val top = (srcH - cropH) / 2
-                Rect(0, top, srcW, top + cropH)
-            }
-
-            val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(output)
-            canvas.drawBitmap(decoded, srcRect, Rect(0, 0, targetW, targetH), null)
-            if (decoded !== output) {
-                decoded.recycle()
-            }
-            output
-        } catch (_: Throwable) {
-            null
         }
     }
 }

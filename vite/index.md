@@ -27,6 +27,6 @@ features:
     details: 选中注入卡时临时切换易失性 RAM 路由表至 HOST 并转发 APDU，切回真卡、退出页面或超时后自动恢复 eSE 路由。
   - title: 原生指纹验证门禁
     details: 复用小米原生指纹验证，支持 requireDeviceUnlock 服务锁屏验密与按服务强制启用指纹验证。
-  - title: Material 3 与多语言
-    details: Jetpack Compose 构建，支持 Android 12+ 动态取色、浅色/深色主题及简体中文 / English 界面。
+  - title: 无条件 APDU 转发
+    details: 突破 Android HCE 必须先发 SELECT AID 才能路由的限制，选中卡期间直接转发全部 ISO-DEP APDU，兼容不使用 AID 选择的智能卡系统。
 ---
