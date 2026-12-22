@@ -27,3 +27,8 @@ Thumbs.db
 
 # Embedded Xposed-Modules-Repo checkout
 com.akinachan.mipayhce/
+
+# VitePress docs
+vite/node_modules/
+vite/.vitepress/cache/
+vite/.vitepress/dist/
