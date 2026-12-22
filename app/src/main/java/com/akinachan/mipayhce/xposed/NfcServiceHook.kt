@@ -191,16 +191,29 @@ class NfcServiceHook(private val module: XposedModule) {
                 module.log(Log.INFO, MiPayHceModule.TAG, "Hooked NfcService.GetDefaultRouteEntry")
             } ?: module.log(Log.WARN, MiPayHceModule.TAG, "NfcService.GetDefaultRouteEntry not found")
 
-            // Hook computeAndSetRoutingParameters() -> force ISO-DEP protocol route to HOST after original runs
+            // Hook getConfiguredDefaultRouteEntry() -> return 0x0011 while hijacked (used by commitRouting empty AID route)
+            nfcServiceClass.declaredMethods.firstOrNull {
+                it.name == "getConfiguredDefaultRouteEntry" && it.parameterTypes.isEmpty()
+            }?.let { m ->
+                module.hook(m).intercept { chain ->
+                    if (currentValidTarget() != null) {
+                        return@intercept HOST_DEFAULT_ROUTE_ENTRY
+                    }
+                    chain.proceed()
+                }
+                module.log(Log.INFO, MiPayHceModule.TAG, "Hooked NfcService.getConfiguredDefaultRouteEntry")
+            } ?: module.log(Log.WARN, MiPayHceModule.TAG, "NfcService.getConfiguredDefaultRouteEntry not found")
+
+            // Hook computeAndSetRoutingParameters() -> match Xiaomi setDefaultWallet(0) for Tech + Protocol routes
             nfcServiceClass.declaredMethods.firstOrNull {
                 it.name == "computeAndSetRoutingParameters" && it.parameterTypes.isEmpty()
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    val result = chain.proceed()
                     if (currentValidTarget() != null) {
-                        forceIsoDepProtocolRouteToHost(chain.thisObject)
+                        applyHostProtocolAndTechRouting(chain.thisObject)
+                        return@intercept null
                     }
-                    result
+                    chain.proceed()
                 }
                 module.log(Log.INFO, MiPayHceModule.TAG, "Hooked NfcService.computeAndSetRoutingParameters")
             } ?: module.log(Log.WARN, MiPayHceModule.TAG, "NfcService.computeAndSetRoutingParameters not found")
@@ -209,7 +222,7 @@ class NfcServiceHook(private val module: XposedModule) {
         }
     }
 
-    private fun forceIsoDepProtocolRouteToHost(nfcService: Any?) {
+    private fun applyHostProtocolAndTechRouting(nfcService: Any?) {
         val instance = nfcService ?: return
         try {
             val deviceHost = getField(instance, "mDeviceHost") ?: return
@@ -226,12 +239,19 @@ class NfcServiceHook(private val module: XposedModule) {
             }
             if (nciVersion == 16) {
                 setRoutingEntry.invoke(deviceHost, 2, 32, ROUTE_HOST, POWER_STATE_HOST_ALL)
+                setRoutingEntry.invoke(deviceHost, 2, 4, ROUTE_HOST, 1)
             }
             // Type 2 = protocol route, Value 1 = ISO-DEP, Route = 0 (HOST), Power = 0x11 (unlocked + lockscreen)
             setRoutingEntry.invoke(deviceHost, 2, 1, ROUTE_HOST, POWER_STATE_HOST_ALL)
-            module.log(Log.INFO, MiPayHceModule.TAG, "Forced ISO-DEP protocol route to HOST (power=0x11, nci=$nciVersion)")
+            // Type 1 = tech route, Value 7 = Tech A/B/F, Route = 0 (HOST), Power = 0x11 (matches setDefaultWallet(0))
+            setRoutingEntry.invoke(deviceHost, 1, 7, ROUTE_HOST, POWER_STATE_HOST_ALL)
+            module.log(
+                Log.INFO,
+                MiPayHceModule.TAG,
+                "Applied HOST Protocol(ISO-DEP) + Tech(A/B/F) routing (power=0x11, nci=$nciVersion)"
+            )
         } catch (t: Throwable) {
-            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to force ISO-DEP protocol route to HOST", t)
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to apply HOST protocol/tech routing", t)
         }
     }
 
@@ -355,6 +375,15 @@ class NfcServiceHook(private val module: XposedModule) {
                     }
 
                     computeRoutingParametersMethod?.invoke(instance)
+                    if (reason.startsWith("activate:")) {
+                        try {
+                            val handler = getField(instance, "mHandler") as? Handler
+                            // Msg 1001 = TECH AUTO RECOVERY -> setDiscoveryTech(3, 3847), matching setDefaultWallet(0)
+                            handler?.sendEmptyMessage(MSG_TECH_AUTO_RECOVERY)
+                        } catch (t: Throwable) {
+                            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to send MSG_TECH_AUTO_RECOVERY", t)
+                        }
+                    }
                     commitRoutingMethod?.invoke(instance)
                     module.log(Log.INFO, MiPayHceModule.TAG, "reapplyNfccRouting($reason): done")
                 } catch (t: Throwable) {
@@ -717,6 +746,7 @@ class NfcServiceHook(private val module: XposedModule) {
         private const val MSG_RESPONSE_APDU = 1
         private const val MSG_DEACTIVATED = 2
         private const val MSG_UNHANDLED = 3
+        private const val MSG_TECH_AUTO_RECOVERY = 1001
         private val SW_UNKNOWN_ERROR = byteArrayOf(0x6F.toByte(), 0x00.toByte())
     }
 }
