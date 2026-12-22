@@ -1,39 +1,45 @@
 # MiPay HCE
 
 [![Build](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/build.yml/badge.svg)](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/build.yml)
-[![Release](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/release.yml/badge.svg)](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/release.yml)
+[![Release](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/release.yml/badge.svg)](https://github.com/AkinaHaruka/MiPayHCE/releases)
 
 [English](README.md) | 简体中文
 
-小米 MiPay 双击电源键选卡页默认只显示 eSE 卡片，且将 NFC 路由锁定在 eSE，导致普通 Android HCE 应用无法直接在选卡页切换使用。**MiPay HCE** 是一个基于 libxposed API 102 的 LSPosed 模块，用来把手机里的 HCE 服务接入 MiPay。
+MiPay HCE 是一个 LSPosed 模块，可以把手机里的 Android HCE 应用添加到小米 MiPay 双击电源键选卡页面中刷卡使用。
 
-## 功能
+## 能做什么
 
-- **注入 HCE 到 MiPay**：扫描已安装的 `HostApduService` 应用，自定义卡面后加入双击电源键选卡页（真实卡包为空也能显示）。
-- **动态路由与 APDU 转发**：选中注入卡时临时将 NFC 路由切到 Host 并转发 APDU 给目标服务，切走或退出后自动恢复 eSE 路由；仅修改易失性 RAM 路由表，不影响硬件与 eSE 数据。
-- **自定义 UID 与指纹验证**：支持按卡覆盖 4/7/10 字节 UID（默认使用 Android 随机 UID），并可复用 MiPay 原生指纹验证。
-- **扩展 HCE 平台**：支持第三方 HCE 应用动态提供多张卡片、卡面、UID、验证要求与切卡回调。接入文档见 [扩展协议文档](https://mipayhce.akinachan.com/dev/enhance-protocol)（完整文档站：[mipayhce.akinachan.com](https://mipayhce.akinachan.com/)）。
-
-> 注：仅适用于 ISO 14443-4（ISO-DEP / APDU）HCE 服务，不支持 MIFARE Classic 模拟。
+- 扫描手机里已安装的 HCE 应用并注入 MiPay 双击电源键选卡页，即使真实 MiPay 卡包为空也能显示。
+- 自定义卡片名称和卡面，支持从相册选图裁剪或使用 Material 3 渐变色。
+- 为单张卡片设置 4 / 7 / 10 字节固定 UID，留空则使用 Android 默认随机 UID。
+- 支持接入扩展 HCE 协议的第三方应用，自动同步多张卡片、卡面图片和单卡 UID。
+- 复用小米原生指纹验证，支持锁屏验证与按服务强制要求指纹。
+- 选中卡片期间直接转发 ISO-DEP APDU，兼容不发送 `SELECT AID` 的智能卡系统。
+- 切回真卡、退出选卡页或超时后自动恢复原有 eSE 路由，不修改系统默认钱包配置，也不触碰 eSE 卡内数据。
+- 支持 Android 12+ 动态取色、浅色/深色主题和简体中文 / 英文界面。
 
 ## 环境要求
 
-- 小米 HyperOS / MIUI 设备（含 `com.miui.tsmclient` 与 `com.android.nfc`）
+- 小米 HyperOS / MIUI 设备（包含 `com.miui.tsmclient` 与 `com.android.nfc`）
 - Android 10+（API 29+）
-- 支持 **libxposed API 102** 的 LSPosed 框架
+- 支持 libxposed API 102 的 LSPosed 框架
 
-## 使用方法
+## 怎么用
 
-1. 从 [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) 或 [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce) 安装 APK。
-2. 在 LSPosed 中启用 **MiPay HCE**，勾选作用域 `com.miui.tsmclient` 和 `com.android.nfc`。
-3. 重启作用域进程（或重启手机）。
-4. 打开 **MiPay HCE** → **HCE 服务扫描**，选择目标服务并添加（支持扩展能力的服务可选 **标准添加** 或 **添加 (扩展能力)**）。
-5. 双击电源键打开 MiPay，切到对应 HCE 卡面即可刷卡。
+1. 从 [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) 或 [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce) 下载安装 APK。
+2. 在 LSPosed 管理器中启用 MiPay HCE，在作用域中勾选 `com.miui.tsmclient` 和 `com.android.nfc`。
+3. 重启这两个作用域进程，或者直接重启手机。
+4. 打开 MiPay HCE，进入「HCE 服务扫描」：
+   - 普通 HCE 应用：点击「添加到 MiPay」设置卡面名称和图片（自定义 UID 在「已添加卡面」页面配置）。
+   - 标注 `扩展 · v1` 的应用：可选择「标准添加」或「添加 (扩展能力)」。扩展应用会显示在「已添加卡面」的「扩展 HCE 服务」分区，支持卡片预览、手动刷新、启停开关和移除。
+5. 双击电源键打开 MiPay 选卡页，滑到添加的 HCE 卡面即可刷卡。
 
-## 构建
+## 文档与开发者参考
 
-```bash
-git clone https://github.com/AkinaHaruka/MiPayHCE.git
-cd MiPayHCE
-./gradlew :app:assembleDebug
-```
+扩展 HCE 协议规范、底层原理与本地编译说明见[文档站点](https://mipayhce.akinachan.com/)：
+
+- 用户手册：[mipayhce.akinachan.com/user/getting-started](https://mipayhce.akinachan.com/user/getting-started)
+- 开发者总则：[mipayhce.akinachan.com/dev/overview](https://mipayhce.akinachan.com/dev/overview)
+- 扩展 HCE 协议（v1）：[mipayhce.akinachan.com/dev/enhance-protocol](https://mipayhce.akinachan.com/dev/enhance-protocol)
+- 技术说明与构建：[mipayhce.akinachan.com/dev/technical-notes](https://mipayhce.akinachan.com/dev/technical-notes)
+- 扩展能力样板项目：[AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)

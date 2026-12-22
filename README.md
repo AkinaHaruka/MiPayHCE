@@ -1,39 +1,45 @@
 # MiPay HCE
 
 [![Build](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/build.yml/badge.svg)](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/build.yml)
-[![Release](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/release.yml/badge.svg)](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/release.yml)
+[![Release](https://github.com/AkinaHaruka/MiPayHCE/actions/workflows/release.yml/badge.svg)](https://github.com/AkinaHaruka/MiPayHCE/releases)
 
 English | [简体中文](README_ZH.md)
 
-Xiaomi MiPay's double-press power button card picker only shows eSE cards and keeps NFC routing on eSE, so Android HCE apps cannot be picked or used directly from it. **MiPay HCE** is an LSPosed module (libxposed API 102) that bridges installed HCE services into MiPay.
+MiPay HCE is an LSPosed module that lets you add Android HCE apps to Xiaomi MiPay's double-press power button card picker.
 
-## What It Does
+## What it can do
 
-- **Inject HCE services into MiPay**: Scan installed `HostApduService` apps, customize card covers, and add them to MiPay's double-press power button picker (even if your wallet is empty).
-- **Dynamic routing & APDU forwarding**: Temporarily routes NFC to Host when an injected card is selected, forwards APDUs to the target HCE service, and restores eSE routing automatically when you switch back or exit. Only modifies volatile NFCC RAM routing; safe for hardware and eSE data.
-- **Custom UID & fingerprint gate**: Supports per-card 4/7/10-byte UID overrides (or Android random UID) and reuses MiPay's native fingerprint verification when required.
-- **Extended HCE platform**: Supports third-party HCE apps that expose multiple dynamic cards, covers, UIDs, auth flags, and switch callbacks. See the [Enhance Protocol docs](https://mipayhce.akinachan.com/en/dev/enhance-protocol) (full docs at [mipayhce.akinachan.com](https://mipayhce.akinachan.com/en/)).
-
-> Note: Works for ISO 14443-4 (ISO-DEP / APDU) HCE services only, not MIFARE Classic.
+- Scan installed HCE apps on your phone and inject them into MiPay's double-press power button card picker, even when your MiPay wallet has no real cards.
+- Customize card names and covers using images from your gallery or Material 3 gradient colors.
+- Set a custom 4-, 7-, or 10-byte hex UID per card, or use Android's default random UID.
+- Support apps built with the Extended HCE Protocol to show multiple dynamic cards, custom covers, and per-card UIDs automatically.
+- Reuse Xiaomi's native fingerprint prompt for lockscreen use or per-service mandatory verification.
+- Forward ISO-DEP APDUs directly while a card is selected, including smart card systems that do not send `SELECT AID` first.
+- Restore normal MiPay / eSE card behavior automatically when you switch back to a real card, close MiPay, or hit the timeout, without modifying system default wallet settings or eSE data.
+- Support Android 12+ dynamic color, light/dark themes, and English / Simplified Chinese.
 
 ## Requirements
 
-- Xiaomi HyperOS / MIUI with `com.miui.tsmclient` and `com.android.nfc`
+- Xiaomi HyperOS / MIUI device with `com.miui.tsmclient` and `com.android.nfc`
 - Android 10+ (API 29+)
-- LSPosed fork supporting **libxposed API 102**
+- An LSPosed fork supporting libxposed API 102
 
-## Usage
+## How to use
 
-1. Install the APK from [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) or [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce).
-2. Enable **MiPay HCE** in LSPosed with scope `com.miui.tsmclient` and `com.android.nfc`.
-3. Restart those processes (or reboot the device).
-4. Open **MiPay HCE** → **HCE Scanner**, pick a service, and add it (choose **Add (Standard)** or **Add (Extended)** for supported services).
-5. Double-press the power button and swipe to your HCE card.
+1. Download and install the APK from [Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) or [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce).
+2. Enable MiPay HCE in your LSPosed manager and select `com.miui.tsmclient` and `com.android.nfc` in the module scope.
+3. Restart those two processes or reboot your phone.
+4. Open MiPay HCE and go to HCE Scanner:
+   - For standard HCE apps, tap Add to MiPay to set a card name and cover. Custom UID profiles can be configured on the Cards tab.
+   - For apps labeled `Extended · v1`, choose Add (Standard) or Add (Extended). Extended apps appear under Extended HCE Services on the Cards tab with card previews, refresh, enable/disable toggle, and removal.
+5. Double-press the power button to open MiPay and swipe to your HCE card.
 
-## Build
+## Documentation and developer reference
 
-```bash
-git clone https://github.com/AkinaHaruka/MiPayHCE.git
-cd MiPayHCE
-./gradlew :app:assembleDebug
-```
+For the Extended HCE Protocol, technical internals, and building from source, see the [documentation site](https://mipayhce.akinachan.com/en/):
+
+- User guide: [mipayhce.akinachan.com/en/user/getting-started](https://mipayhce.akinachan.com/en/user/getting-started)
+- Developer overview: [mipayhce.akinachan.com/en/dev/overview](https://mipayhce.akinachan.com/en/dev/overview)
+- Enhance Protocol (v1): [mipayhce.akinachan.com/en/dev/enhance-protocol](https://mipayhce.akinachan.com/en/dev/enhance-protocol)
+- Technical notes and building: [mipayhce.akinachan.com/en/dev/technical-notes](https://mipayhce.akinachan.com/en/dev/technical-notes)
+- Reference sample project: [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)

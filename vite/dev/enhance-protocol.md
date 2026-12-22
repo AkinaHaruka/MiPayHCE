@@ -1,20 +1,22 @@
 # 扩展 HCE 协议（v1）
 
-第三方 `HostApduService` 应用通过导出一个 `ContentProvider` 即可接入 MiPayHCE 扩展能力。APDU 路由改写、UID 应用与 APDU 转发仍由 MiPayHCE 接管，服务本身的 APDU 处理无需改动。
+第三方 `HostApduService` 应用导出一个 `ContentProvider` 后，就能接入 MiPayHCE 扩展模式。APDU 路由、UID 切换和 APDU 转发由 MiPayHCE 处理，原有 HCE 服务的 APDU 逻辑保持不变。
 
-## 扩展能力能带来什么
+完整可运行的样板项目见 [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)。
 
-相比标准 HCE 服务只能作为单张静态卡面手动添加，扩展能力提供：
+## 支持的能力
 
-- **一 HCE 多卡**：一个 `HostApduService` 可在 MiPay 选卡页中动态展开为多张独立卡面，无需拆分多个服务或让用户逐张手动添加。
-- **动态 UID 切换**：每张卡可独立指定 4 / 7 / 10 字节固定 UID；用户切到哪张卡就自动应用对应 UID，未指定时自动重置为 Android 随机 UID。
-- **切卡回调联动**：通过 `on_card_selected`（及可选 `on_card_deselected`）实时获知当前激活的卡编号，`processCommandApdu` 据此分发对应卡片逻辑。
-- **自定义卡面与按卡验证**：通过 `content://` 直接提供卡面图片（支持渐变主题色兜底），并可按卡声明是否需要 MiPay 原生指纹验证。
-- **运行时同步**：应用内增删改卡片后，打开 MiPay 时自动拉取最新列表（带 `1500 ms` 防抖与异常缓存回退），无需用户重复配置。
+标准 HCE 服务只能作为单张静态卡面手动添加，扩展协议支持：
+
+- 一个 `HostApduService` 在 MiPay 选卡页动态返回多张卡片。
+- 每张卡片单独配置 4、7 或 10 字节固定 UID；切卡时自动应用，留空时重置为 Android 随机 UID。
+- 通过 `on_card_selected`（和可选的 `on_card_deselected`）通知当前选中的 `card_id`，方便 `processCommandApdu` 切换对应卡片逻辑。
+- 通过 `content://` 提供卡面图片（加载失败或未提供时回退渐变色），并按卡指定是否触发 MiPay 原生指纹验证。
+- 应用内更新卡片列表后，下次打开 MiPay 时重新拉取（`1500 ms` 防抖，调用失败时保留缓存）。
 
 ## 1. Manifest 声明
 
-在原有 `host_apdu_service` `<meta-data>` 外额外声明 `com.akinachan.mipayhce.enhance_host_apdu_service`，并导出对应 `ContentProvider`：
+在原有的 `host_apdu_service` `<meta-data>` 旁边声明 `com.akinachan.mipayhce.enhance_host_apdu_service`，并导出对应的 `ContentProvider`：
 
 ```xml
 <service
@@ -40,8 +42,8 @@
     android:exported="true" />
 ```
 
-- `android:value` 留空或填 `"true"` 时，默认使用 `${packageName}.mipayhce.enhance` 作为 authority。
-- 卡对象不包含 `aids` 字段：AID 直接复用服务 `@xml/apduservice` 的静态声明。
+- `android:value` 留空或填 `"true"` 时，默认 authority 为 `${packageName}.mipayhce.enhance`。
+- 卡对象里没有 `aids` 字段，AID 直接复用服务 `@xml/apduservice` 的静态声明。
 
 ## 2. 协议常量
 
@@ -75,6 +77,8 @@ MiPayHCE 调用 `contentResolver.call(Uri.parse("content://<authority>"), method
 | `accent_color` | `Int` | 否 | ARGB 整型颜色，无卡面图或读取失败时用于渐变兜底 |
 
 ## 5. Kotlin 参考实现
+
+下面的代码展示了最小接入结构。完整的工程代码可参考 [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)。
 
 ### 状态共享（`ActiveCardStore.kt`）
 
@@ -245,10 +249,10 @@ class MyHceService : HostApduService() {
 }
 ```
 
-## 6. 关键约束
+## 6. 约束与注意事项
 
-- **超时限制**：`get_protocol_version` 与 `get_cards` 单次超时 `1500 ms`，不要在 `call()` 中做网络请求或重 IO。
-- **权限**：勿设置拦截 `com.miui.tsmclient` 或 `com.akinachan.mipayhce` 的 `android:readPermission`。
-- **路径安全**：`openFile()` 中净化文件名（如 `File(name).name`），避免路径穿越。
-- **回调顺序与多进程**：回调在单线程队列按序执行（先 `on_card_deselected`，后 `on_card_selected`）。多进程应用请通过持久化或 IPC 共享激活状态，勿仅用内存单例。
-- **版本状态**：返回版本不在 `MIN..MAX`（当前 `1..1`）内或调用失败时，扫描页会显示红色 **Unsupported** 并禁用扩展添加按钮。
+- `get_protocol_version` 和 `get_cards` 的单次超时是 `1500 ms`，别在 `call()` 里发网络请求或做耗时 IO。
+- `<provider>` 上不要加会拦住 `com.miui.tsmclient` 或 `com.akinachan.mipayhce` 的 `android:readPermission`。
+- `openFile()` 里先净化文件名（例如 `File(name).name`），避免路径穿越。
+- 回调在单线程队列里按顺序跑：先 `on_card_deselected`，再 `on_card_selected`。多进程应用用持久化或 IPC 共享当前选中的卡，别只放内存单例里。
+- 返回的版本号不在 `MIN..MAX`（当前 `1..1`）范围内，或者调用失败时，扫描页会显示红色 `Unsupported` 并禁用扩展添加按钮。

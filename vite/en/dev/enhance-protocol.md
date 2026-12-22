@@ -1,20 +1,22 @@
 # Enhance Protocol (v1)
 
-Third-party `HostApduService` apps can export a `ContentProvider` to opt into MiPayHCE's extended capabilities. APDU routing hijack, UID application, and APDU forwarding stay handled by MiPayHCE.
+A third-party `HostApduService` app adds extended mode by exporting a `ContentProvider`. MiPayHCE handles APDU routing, UID switching, and APDU forwarding, so the service's own APDU code stays as it is.
 
-## What Extended Capability Provides
+For a runnable sample project, see [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator).
 
-Compared to standard HCE services (added manually as a single static card), the Enhance Protocol adds:
+## What extended mode adds
 
-- **One HCE service, multiple cards**: Dynamically expose multiple independent cards in MiPay from a single `HostApduService`, without splitting services or requiring manual setup per card.
-- **Dynamic per-card UID switching**: Assign a 4-, 7-, or 10-byte fixed UID to each card; switching cards automatically applies that UID, or resets to Android's random UID when omitted.
-- **Card-switch callbacks**: Receive `on_card_selected` (and optional `on_card_deselected`) callbacks so `processCommandApdu` knows exactly which card is active.
-- **Dynamic covers & per-card authentication**: Serve `content://` cover images directly (with gradient fallback) and declare biometric verification per card using MiPay's native fingerprint prompt.
-- **Runtime sync**: Cards added, edited, or removed in your app are picked up automatically when MiPay opens (`1500 ms` debounce with cache fallback).
+Standard HCE services can only be added one at a time as a single static card. With this protocol:
 
-## 1. Manifest Declaration
+- One `HostApduService` can return multiple cards dynamically inside MiPay.
+- Each card can set its own 4-, 7-, or 10-byte fixed UID; switching cards applies it, and leaving it blank resets to Android's random UID.
+- `on_card_selected` (and optional `on_card_deselected`) report the active `card_id` so `processCommandApdu` can pick the right card logic.
+- Cards can serve `content://` cover images (with a gradient fallback) and ask for MiPay's native fingerprint prompt per card.
+- Changes made to your card list show up the next time MiPay opens (`1500 ms` debounce; previous cards stay cached on failure).
 
-Add `com.akinachan.mipayhce.enhance_host_apdu_service` alongside `host_apdu_service`, and export the corresponding `ContentProvider`:
+## 1. Manifest declaration
+
+Add `com.akinachan.mipayhce.enhance_host_apdu_service` next to `host_apdu_service`, and export the matching `ContentProvider`:
 
 ```xml
 <service
@@ -40,10 +42,10 @@ Add `com.akinachan.mipayhce.enhance_host_apdu_service` alongside `host_apdu_serv
     android:exported="true" />
 ```
 
-- If `android:value` is blank or `"true"`, MiPayHCE falls back to `${packageName}.mipayhce.enhance`.
-- Card objects omit `aids`: AIDs are inherited statically from the service's `@xml/apduservice`.
+- If `android:value` is blank or `"true"`, MiPayHCE uses `${packageName}.mipayhce.enhance` as the default authority.
+- Card objects do not include `aids`; AIDs come from the service's `@xml/apduservice`.
 
-## 2. Protocol Constants
+## 2. Protocol constants
 
 | Item | Value |
 | :--- | :--- |
@@ -63,7 +65,7 @@ MiPayHCE calls `contentResolver.call(Uri.parse("content://<authority>"), method,
 | `on_card_selected` | Yes | `card_id` | `card_id`, `service_name`, `timestamp` | Optional | Notifies the service when a card is selected. |
 | `on_card_deselected` | No | `card_id` | `card_id`, `service_name`, `timestamp` | Optional | Optional callback on deselect or picker close. |
 
-## 4. Card Object Schema (`get_cards`)
+## 4. Card object schema (`get_cards`)
 
 | Key | Type | Required | Description |
 | :--- | :--- | :---: | :--- |
@@ -74,9 +76,11 @@ MiPayHCE calls `contentResolver.call(Uri.parse("content://<authority>"), method,
 | `auth_requirement` | `Int` | No | `0` = none (default), `1` = biometric required (MiPay native fingerprint). |
 | `accent_color` | `Int` | No | Optional ARGB color int for the gradient fallback cover. |
 
-## 5. Kotlin Reference Implementation
+## 5. Kotlin reference implementation
 
-### Shared State (`ActiveCardStore.kt`)
+The snippets below show the minimum setup. For a complete working app, check [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator).
+
+### Shared state (`ActiveCardStore.kt`)
 
 ```kotlin
 package com.example.app.hce
@@ -214,7 +218,7 @@ class MyEnhanceProvider : ContentProvider() {
 }
 ```
 
-### HCE Service (`MyHceService.kt`)
+### HCE service (`MyHceService.kt`)
 
 ```kotlin
 package com.example.app.hce
@@ -245,10 +249,10 @@ class MyHceService : HostApduService() {
 }
 ```
 
-## 6. Key Constraints
+## 6. Constraints
 
-- **Timeout**: Keep `get_protocol_version` and `get_cards` fast (`1500 ms` timeout; avoid network calls or heavy I/O).
-- **Permissions**: Do not set `android:readPermission` that blocks `com.miui.tsmclient` or `com.akinachan.mipayhce`.
-- **Path safety**: Sanitize filenames in `openFile()` (e.g. `File(name).name`) to prevent path traversal.
-- **Ordering & multi-process**: Callbacks run sequentially on a single background thread (`on_card_deselected` before `on_card_selected`). Multi-process apps should persist active card state instead of relying on an in-memory singleton.
-- **Version checks**: Versions outside `MIN..MAX` (`1..1`) or unreachable providers display a red **Unsupported** badge and disable **Add (Extended)**.
+- `get_protocol_version` and `get_cards` time out after `1500 ms`. Do not run network calls or heavy I/O inside `call()`.
+- Do not add an `android:readPermission` that blocks `com.miui.tsmclient` or `com.akinachan.mipayhce`.
+- Sanitize filenames in `openFile()` (for example `File(name).name`) to avoid path traversal.
+- Callbacks run sequentially on one background thread: `on_card_deselected` before `on_card_selected`. Multi-process apps should store the active card ID in persistent storage or IPC rather than an in-memory singleton.
+- Versions outside `MIN..MAX` (`1..1`) or failed calls show a red `Unsupported` badge in the scanner and disable Add (Extended).
