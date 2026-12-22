@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.ui
+package com.akinachan.mipayhce.ui.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
@@ -9,12 +9,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.akinachan.mipayhce.R
-import com.akinachan.mipayhce.data.HceScanner
-import com.akinachan.mipayhce.data.HceServiceInfo
-import com.akinachan.mipayhce.data.InjectedHceCard
-import com.akinachan.mipayhce.data.SharedConstants
-import com.akinachan.mipayhce.data.XposedServiceBridge
-import com.akinachan.mipayhce.data.XposedStatus
+import com.akinachan.mipayhce.data.bridge.XposedServiceBridge
+import com.akinachan.mipayhce.data.bridge.XposedStatus
+import com.akinachan.mipayhce.data.constants.SharedConstants
+import com.akinachan.mipayhce.data.model.HceServiceInfo
+import com.akinachan.mipayhce.data.model.InjectedHceCard
+import com.akinachan.mipayhce.data.model.UidProfile
+import com.akinachan.mipayhce.data.scanner.HceScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -257,6 +258,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } else if (service != null) {
+                val inheritedProfiles = _cards.value
+                    .firstOrNull { it.serviceKey == service.uniqueKey }
+                    ?.uidProfiles
+                    .orEmpty()
                 _cards.value + InjectedHceCard(
                     id = cardId,
                     cardName = name,
@@ -266,7 +271,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     coverFileName = finalCoverFileName,
                     accentColor = state.accentColor,
                     enabled = true,
-                    requireDeviceUnlock = service.requireDeviceUnlock
+                    requireDeviceUnlock = service.requireDeviceUnlock,
+                    uidProfiles = inheritedProfiles
                 )
             } else {
                 _cards.value
@@ -297,6 +303,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _cards.value = updated
         }
+    }
+
+    fun selectCardUidProfile(cardId: String, profileId: String?) {
+        viewModelScope.launch {
+            val updated = _cards.value.map { card ->
+                if (card.id == cardId) card.copy(activeUidProfileId = profileId) else card
+            }
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveCards(appContext, updated)
+            }
+            _cards.value = updated
+        }
+    }
+
+    fun saveUidProfile(
+        cardId: String,
+        profileId: String?,
+        name: String,
+        rawUidHex: String
+    ): Boolean {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) {
+            _snackbarMessage.value = appContext.getString(R.string.uid_name_empty)
+            return false
+        }
+        val normalizedHex = UidProfile.normalizeHex(rawUidHex)
+        if (!UidProfile.isValidHex(normalizedHex)) {
+            _snackbarMessage.value = appContext.getString(R.string.uid_hex_invalid)
+            return false
+        }
+        val targetCard = _cards.value.firstOrNull { it.id == cardId } ?: return false
+        val serviceKey = targetCard.serviceKey
+        val finalProfileId = profileId ?: UUID.randomUUID().toString().replace("-", "").take(12)
+        val newProfile = UidProfile(
+            id = finalProfileId,
+            name = trimmedName,
+            uidHex = normalizedHex
+        )
+
+        val updated = _cards.value.map { card ->
+            if (card.serviceKey != serviceKey) {
+                card
+            } else {
+                val updatedProfiles = if (profileId != null) {
+                    card.uidProfiles.map { if (it.id == profileId) newProfile else it }
+                } else {
+                    card.uidProfiles + newProfile
+                }
+                val newActiveId = if (card.id == cardId && profileId == null) {
+                    finalProfileId
+                } else {
+                    card.activeUidProfileId
+                }
+                card.copy(uidProfiles = updatedProfiles, activeUidProfileId = newActiveId)
+            }
+        }
+        _cards.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            XposedServiceBridge.saveCards(appContext, updated)
+        }
+        _snackbarMessage.value = appContext.getString(R.string.msg_uid_saved)
+        return true
+    }
+
+    fun deleteUidProfile(cardId: String, profileId: String) {
+        val targetCard = _cards.value.firstOrNull { it.id == cardId } ?: return
+        val serviceKey = targetCard.serviceKey
+        val updated = _cards.value.map { card ->
+            if (card.serviceKey != serviceKey) {
+                card
+            } else {
+                val remaining = card.uidProfiles.filterNot { it.id == profileId }
+                val activeId = if (card.activeUidProfileId == profileId) null else card.activeUidProfileId
+                card.copy(uidProfiles = remaining, activeUidProfileId = activeId)
+            }
+        }
+        _cards.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            XposedServiceBridge.saveCards(appContext, updated)
+        }
+        _snackbarMessage.value = appContext.getString(R.string.msg_uid_deleted)
     }
 
     fun deleteCard(card: InjectedHceCard) {

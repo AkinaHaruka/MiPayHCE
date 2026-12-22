@@ -7,13 +7,24 @@ android {
     namespace = "com.akinachan.mipayhce"
     compileSdk = 37
     buildToolsVersion = "36.0.0"
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.akinachan.mipayhce"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/native/CMakeLists.txt")
+        }
     }
 
     buildTypes {

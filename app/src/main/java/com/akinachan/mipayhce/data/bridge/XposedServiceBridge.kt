@@ -1,10 +1,12 @@
-package com.akinachan.mipayhce.data
+package com.akinachan.mipayhce.data.bridge
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.akinachan.mipayhce.data.constants.SharedConstants
+import com.akinachan.mipayhce.data.model.InjectedHceCard
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -133,21 +135,6 @@ object XposedServiceBridge {
         }
     }
 
-    fun parseStringSetJson(json: String?): Set<String> {
-        if (json.isNullOrBlank()) return emptySet()
-        return try {
-            val arr = JSONArray(json)
-            buildSet {
-                for (i in 0 until arr.length()) {
-                    val value = arr.optString(i, "").trim()
-                    if (value.isNotEmpty()) add(value)
-                }
-            }
-        } catch (_: Throwable) {
-            emptySet()
-        }
-    }
-
     fun saveCoverImage(context: Context, fileName: String, bitmap: Bitmap): Boolean {
         return try {
             val localFile = getLocalCoverFile(context, fileName)
@@ -184,7 +171,21 @@ object XposedServiceBridge {
         try {
             service.deleteRemoteFile(fileName)
         } catch (_: Throwable) {
-            // Fallback: ignore if method unavailable or file doesn't exist
+        }
+    }
+
+    private fun parseStringSetJson(json: String?): Set<String> {
+        if (json.isNullOrBlank()) return emptySet()
+        return try {
+            val arr = JSONArray(json)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i, "").trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        } catch (_: Throwable) {
+            emptySet()
         }
     }
 

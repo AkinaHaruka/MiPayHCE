@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.data
+package com.akinachan.mipayhce.data.constants
 
 object SharedConstants {
     const val PREFS_GROUP = "mipay_hce_config"
@@ -20,6 +20,7 @@ object SharedConstants {
     const val EXTRA_CARD_ID = "card_id"
     const val EXTRA_CARD_NAME = "card_name"
     const val EXTRA_AIDS = "aids"
+    const val EXTRA_CUSTOM_UID = "custom_uid"
 
     const val PKG_TSM_CLIENT = "com.miui.tsmclient"
     const val PKG_ANDROID_NFC = "com.android.nfc"

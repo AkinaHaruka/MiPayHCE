@@ -1,21 +1,8 @@
-package com.akinachan.mipayhce.data
+package com.akinachan.mipayhce.data.model
 
+import com.akinachan.mipayhce.data.constants.SharedConstants
 import org.json.JSONArray
 import org.json.JSONObject
-
-data class HceServiceInfo(
-    val packageName: String,
-    val serviceClassName: String,
-    val appName: String,
-    val serviceLabel: String,
-    val description: String,
-    val aids: List<String>,
-    val category: String,
-    val requireDeviceUnlock: Boolean
-) {
-    val uniqueKey: String
-        get() = "$packageName/$serviceClassName"
-}
 
 data class InjectedHceCard(
     val id: String,
@@ -26,13 +13,18 @@ data class InjectedHceCard(
     val coverFileName: String? = null,
     val accentColor: Int = SharedConstants.PRESET_ACCENT_COLORS.first(),
     val enabled: Boolean = true,
-    val requireDeviceUnlock: Boolean = false
+    val requireDeviceUnlock: Boolean = false,
+    val uidProfiles: List<UidProfile> = emptyList(),
+    val activeUidProfileId: String? = null
 ) {
     val syntheticAid: String
         get() = SharedConstants.AID_PREFIX + id
 
     val serviceKey: String
         get() = "$packageName/$serviceClassName"
+
+    val activeUidProfile: UidProfile?
+        get() = activeUidProfileId?.let { id -> uidProfiles.firstOrNull { it.id == id } }
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -44,6 +36,10 @@ data class InjectedHceCard(
         put("accentColor", accentColor)
         put("enabled", enabled)
         put("requireDeviceUnlock", requireDeviceUnlock)
+        put("uidProfiles", JSONArray().apply {
+            uidProfiles.forEach { put(it.toJsonObject()) }
+        })
+        put("activeUidProfileId", activeUidProfileId ?: JSONObject.NULL)
     }
 
     companion object {
@@ -61,6 +57,17 @@ data class InjectedHceCard(
                 }
             }
             val rawCover = obj.optString("coverFileName", "")
+            val profilesArray = obj.optJSONArray("uidProfiles")
+            val uidProfiles = buildList {
+                if (profilesArray != null) {
+                    for (i in 0 until profilesArray.length()) {
+                        val item = profilesArray.optJSONObject(i) ?: continue
+                        UidProfile.fromJsonObject(item)?.let(::add)
+                    }
+                }
+            }
+            val rawActiveUidId = obj.optString("activeUidProfileId", "")
+                .takeIf { it.isNotEmpty() && it != "null" }
             return InjectedHceCard(
                 id = id,
                 cardName = obj.optString("cardName", packageName),
@@ -70,7 +77,9 @@ data class InjectedHceCard(
                 coverFileName = rawCover.takeIf { it.isNotEmpty() && it != "null" },
                 accentColor = obj.optInt("accentColor", SharedConstants.PRESET_ACCENT_COLORS.first()),
                 enabled = obj.optBoolean("enabled", true),
-                requireDeviceUnlock = obj.optBoolean("requireDeviceUnlock", false)
+                requireDeviceUnlock = obj.optBoolean("requireDeviceUnlock", false),
+                uidProfiles = uidProfiles,
+                activeUidProfileId = rawActiveUidId
             )
         }
 

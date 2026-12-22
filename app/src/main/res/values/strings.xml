@@ -66,4 +66,24 @@
     <string name="settings_forced_fp_count">%1$d service(s) selected</string>
     <string name="settings_forced_fp_sheet_title">Select HCE services</string>
     <string name="badge_forced_fp">Fingerprint required</string>
+
+    <!-- Custom UID Profiles -->
+    <string name="action_manage_uid">Custom UID</string>
+    <string name="uid_sheet_title">Custom UID profiles</string>
+    <string name="uid_default_option">Default UID (no override)</string>
+    <string name="uid_default_desc">Use the system/chip default or random UID</string>
+    <string name="uid_add_button">Add UID</string>
+    <string name="uid_edit_title">Edit UID profile</string>
+    <string name="uid_add_title">Add UID profile</string>
+    <string name="uid_name_label">Remark name</string>
+    <string name="uid_hex_label">UID (hex)</string>
+    <string name="uid_hex_hint">4, 7, or 10 bytes, e.g. FE 6B 34 7E</string>
+    <string name="uid_hex_invalid">Please enter a valid 4, 7, or 10 byte hex UID</string>
+    <string name="uid_name_empty">Please enter a remark name</string>
+    <string name="uid_random_4b">Random 4B</string>
+    <string name="uid_save">Save</string>
+    <string name="uid_cancel">Cancel</string>
+    <string name="badge_custom_uid">UID: %1$s · %2$s</string>
+    <string name="msg_uid_saved">UID profile saved and synced</string>
+    <string name="msg_uid_deleted">UID profile deleted</string>
 </resources>

@@ -4,4 +4,7 @@
     public <init>();
 }
 -keep class com.akinachan.mipayhce.xposed.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
 -keep class io.github.libxposed.service.** { *; }

@@ -1,7 +1,7 @@
 package com.akinachan.mipayhce
 
 import android.app.Application
-import com.akinachan.mipayhce.data.XposedServiceBridge
+import com.akinachan.mipayhce.data.bridge.XposedServiceBridge
 
 class MiPayHceApp : Application() {
     override fun onCreate() {

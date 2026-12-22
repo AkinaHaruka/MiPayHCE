@@ -66,4 +66,24 @@
     <string name="settings_forced_fp_count">已指定 %1$d 个服务</string>
     <string name="settings_forced_fp_sheet_title">选择必须验证指纹的 HCE 服务</string>
     <string name="badge_forced_fp">必验指纹</string>
+
+    <!-- Custom UID Profiles -->
+    <string name="action_manage_uid">自定义 UID</string>
+    <string name="uid_sheet_title">自定义 UID 配置</string>
+    <string name="uid_default_option">默认 UID（不覆盖）</string>
+    <string name="uid_default_desc">使用系统或芯片默认的随机 UID</string>
+    <string name="uid_add_button">添加 UID</string>
+    <string name="uid_edit_title">编辑 UID 配置</string>
+    <string name="uid_add_title">添加 UID 配置</string>
+    <string name="uid_name_label">备注名称</string>
+    <string name="uid_hex_label">UID（十六进制）</string>
+    <string name="uid_hex_hint">支持 4 / 7 / 10 字节，如 FE 6B 34 7E</string>
+    <string name="uid_hex_invalid">请输入合法的 4、7 或 10 字节十六进制 UID</string>
+    <string name="uid_name_empty">请输入备注名称</string>
+    <string name="uid_random_4b">随机 4B</string>
+    <string name="uid_save">保存</string>
+    <string name="uid_cancel">取消</string>
+    <string name="badge_custom_uid">UID: %1$s · %2$s</string>
+    <string name="msg_uid_saved">UID 配置已保存并同步</string>
+    <string name="msg_uid_deleted">已删除该 UID 配置</string>
 </resources>

@@ -1,10 +1,11 @@
-package com.akinachan.mipayhce.data
+package com.akinachan.mipayhce.data.scanner
 
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.XmlResourceParser
 import android.nfc.cardemulation.HostApduService
+import com.akinachan.mipayhce.data.model.HceServiceInfo
 import org.xmlpull.v1.XmlPullParser
 
 object HceScanner {
@@ -49,7 +50,7 @@ object HceScanner {
                             XmlPullParser.START_TAG -> {
                                 when (parser.name) {
                                     "host-apdu-service" -> {
-                                        description = readStringAttr(pm, packageName, si.applicationInfo.uid, parser, "description")
+                                        description = readStringAttr(pm, packageName, parser, "description")
                                         val unlockAttr = parser.getAttributeValue(ANDROID_NS, "requireDeviceUnlock")
                                         if (unlockAttr != null) {
                                             requireDeviceUnlock = unlockAttr.equals("true", ignoreCase = true)
@@ -65,7 +66,7 @@ object HceScanner {
                                             }
                                         }
                                         if (description.isBlank()) {
-                                            description = readStringAttr(pm, packageName, si.applicationInfo.uid, parser, "description")
+                                            description = readStringAttr(pm, packageName, parser, "description")
                                         }
                                     }
 
@@ -114,21 +115,21 @@ object HceScanner {
             )
         }
 
-        return result.sortedWith(compareBy<HceServiceInfo>({ it.category != "payment" }, { it.appName.lowercase() }, { it.serviceLabel.lowercase() }))
+        return result.sortedWith(
+            compareBy<HceServiceInfo>({ it.category != "payment" }, { it.appName.lowercase() }, { it.serviceLabel.lowercase() })
+        )
     }
 
     private fun readStringAttr(
         pm: PackageManager,
         packageName: String,
-        uid: Int,
         parser: XmlResourceParser,
         attrName: String
     ): String {
         val resId = parser.getAttributeResourceValue(ANDROID_NS, attrName, 0)
         if (resId != 0) {
             return try {
-                val res = pm.getResourcesForApplication(packageName)
-                res.getString(resId)
+                pm.getResourcesForApplication(packageName).getString(resId)
             } catch (_: Throwable) {
                 ""
             }
