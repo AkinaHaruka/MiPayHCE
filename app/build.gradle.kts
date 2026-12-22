@@ -13,8 +13,11 @@ android {
         applicationId = "com.akinachan.mipayhce"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "2.0.0"
+
+        buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "1")
+        buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "1")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

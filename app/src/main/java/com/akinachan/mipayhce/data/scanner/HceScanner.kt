@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.content.res.XmlResourceParser
 import android.nfc.cardemulation.HostApduService
 import com.akinachan.mipayhce.data.model.HceServiceInfo
+import com.akinachan.mipayhce.enhance.EnhanceProtocol
+import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import org.xmlpull.v1.XmlPullParser
 
 object HceScanner {
@@ -101,6 +103,25 @@ object HceScanner {
                 }
             }
 
+            val metaData = si.metaData
+            val isEnhanced = metaData?.containsKey(EnhanceProtocol.META_DATA_ENHANCE) == true
+            var enhanceAuthority: String? = null
+            var enhanceVersion: Int? = null
+            var isEnhanceCompatible = false
+            if (isEnhanced) {
+                val rawValue = try {
+                    @Suppress("DEPRECATION")
+                    metaData?.get(EnhanceProtocol.META_DATA_ENHANCE)?.toString()
+                } catch (_: Throwable) {
+                    null
+                }
+                val authority = EnhanceProtocol.resolveAuthority(packageName, rawValue)
+                val version = EnhanceServiceClient.queryProtocolVersion(context, authority, serviceName)
+                enhanceAuthority = authority
+                enhanceVersion = version
+                isEnhanceCompatible = EnhanceProtocol.isVersionCompatible(version)
+            }
+
             result.add(
                 HceServiceInfo(
                     packageName = packageName,
@@ -110,13 +131,22 @@ object HceScanner {
                     description = description,
                     aids = aids.toList(),
                     category = category,
-                    requireDeviceUnlock = requireDeviceUnlock
+                    requireDeviceUnlock = requireDeviceUnlock,
+                    isEnhanced = isEnhanced,
+                    enhanceAuthority = enhanceAuthority,
+                    enhanceVersion = enhanceVersion,
+                    isEnhanceCompatible = isEnhanceCompatible
                 )
             )
         }
 
         return result.sortedWith(
-            compareBy<HceServiceInfo>({ it.category != "payment" }, { it.appName.lowercase() }, { it.serviceLabel.lowercase() })
+            compareBy<HceServiceInfo>(
+                { !it.isEnhanced },
+                { it.category != "payment" },
+                { it.appName.lowercase() },
+                { it.serviceLabel.lowercase() }
+            )
         )
     }
 

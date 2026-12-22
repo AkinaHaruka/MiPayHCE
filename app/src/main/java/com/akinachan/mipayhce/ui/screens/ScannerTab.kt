@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -29,6 +31,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.akinachan.mipayhce.R
 import com.akinachan.mipayhce.data.model.HceServiceInfo
+import com.akinachan.mipayhce.ui.components.ExtendedServiceBadge
 import com.akinachan.mipayhce.ui.components.UnlockRequiredBadge
 import com.akinachan.mipayhce.ui.components.drawableToBitmap
 
@@ -59,8 +63,10 @@ fun ScannerTab(
     isScanning: Boolean,
     searchQuery: String,
     addedServiceKeys: Set<String>,
+    addedEnhancedServiceKeys: Set<String>,
     onSearchChange: (String) -> Unit,
-    onAddService: (HceServiceInfo) -> Unit
+    onAddService: (HceServiceInfo) -> Unit,
+    onAddEnhancedService: (HceServiceInfo) -> Unit
 ) {
     Column(modifier = modifier) {
         OutlinedTextField(
@@ -136,7 +142,9 @@ fun ScannerTab(
                 HceServiceCard(
                     service = service,
                     isAdded = service.uniqueKey in addedServiceKeys,
-                    onAdd = { onAddService(service) }
+                    isAddedEnhanced = service.uniqueKey in addedEnhancedServiceKeys,
+                    onAdd = { onAddService(service) },
+                    onAddEnhanced = { onAddEnhancedService(service) }
                 )
             }
             item { Spacer(Modifier.height(12.dp)) }
@@ -149,7 +157,9 @@ fun ScannerTab(
 private fun HceServiceCard(
     service: HceServiceInfo,
     isAdded: Boolean,
-    onAdd: () -> Unit
+    isAddedEnhanced: Boolean,
+    onAdd: () -> Unit,
+    onAddEnhanced: () -> Unit
 ) {
     val context = LocalContext.current
     val appIcon: ImageBitmap? = remember(service.packageName) {
@@ -249,8 +259,23 @@ private fun HceServiceCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (service.requireDeviceUnlock) {
-                    UnlockRequiredBadge()
+            }
+
+            if (service.isEnhanced || service.requireDeviceUnlock) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (service.isEnhanced) {
+                        ExtendedServiceBadge(
+                            version = service.enhanceVersion,
+                            compatible = service.isEnhanceCompatible
+                        )
+                    }
+                    if (service.requireDeviceUnlock) {
+                        UnlockRequiredBadge()
+                    }
                 }
             }
 
@@ -285,21 +310,57 @@ private fun HceServiceCard(
             }
 
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                if (isAdded) {
-                    FilledTonalButton(onClick = onAdd) {
+            if (service.isEnhanced) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = onAdd) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_add_another))
+                        Text(
+                            text = if (isAdded) {
+                                stringResource(R.string.action_add_another)
+                            } else {
+                                stringResource(R.string.action_add_standard)
+                            }
+                        )
                     }
-                } else {
-                    Button(onClick = onAdd) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_add_to_mipay))
+                    if (isAddedEnhanced && service.isEnhanceCompatible) {
+                        FilledTonalButton(onClick = onAddEnhanced) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_added_extended))
+                        }
+                    } else {
+                        Button(
+                            onClick = onAddEnhanced,
+                            enabled = service.isEnhanceCompatible
+                        ) {
+                            Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_add_extended))
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    if (isAdded) {
+                        FilledTonalButton(onClick = onAdd) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_add_another))
+                        }
+                    } else {
+                        Button(onClick = onAdd) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_add_to_mipay))
+                        }
                     }
                 }
             }

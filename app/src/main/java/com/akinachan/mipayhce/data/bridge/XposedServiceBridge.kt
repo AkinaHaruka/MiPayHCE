@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
+import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +93,27 @@ object XposedServiceBridge {
             Log.i(TAG, "Synced ${cards.size} card(s) to remote preferences")
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to write remote preferences", t)
+        }
+    }
+
+    fun loadLocalEnhancedServices(context: Context): List<EnhancedHceServiceConfig> {
+        val prefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        val json = prefs.getString(SharedConstants.KEY_ENHANCED_SERVICES_JSON, null)
+        return EnhancedHceServiceConfig.listFromJson(json)
+    }
+
+    fun saveEnhancedServices(context: Context, services: List<EnhancedHceServiceConfig>) {
+        val json = EnhancedHceServiceConfig.listToJson(services)
+        val localPrefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        localPrefs.edit().putString(SharedConstants.KEY_ENHANCED_SERVICES_JSON, json).apply()
+
+        val service = xposedService ?: return
+        try {
+            val remotePrefs = service.getRemotePreferences(SharedConstants.PREFS_GROUP)
+            remotePrefs.edit().putString(SharedConstants.KEY_ENHANCED_SERVICES_JSON, json).apply()
+            Log.i(TAG, "Synced ${services.size} enhanced service(s) to remote preferences")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to write enhanced services to remote preferences", t)
         }
     }
 
@@ -192,6 +214,7 @@ object XposedServiceBridge {
     private fun syncLocalToRemote(context: Context) {
         val cards = loadLocalCards(context)
         saveCards(context, cards)
+        saveEnhancedServices(context, loadLocalEnhancedServices(context))
         saveRequireFpWhenLocked(context, loadRequireFpWhenLocked(context))
         saveForcedFpServices(context, loadForcedFpServices(context))
         val dir = getLocalCoversDir(context)

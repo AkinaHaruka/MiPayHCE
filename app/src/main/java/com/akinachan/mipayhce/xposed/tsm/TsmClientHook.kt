@@ -25,6 +25,10 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
+import com.akinachan.mipayhce.enhance.EnhanceProtocol
+import com.akinachan.mipayhce.enhance.EnhanceServiceClient
+import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
+import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import io.github.libxposed.api.XposedModule
@@ -34,6 +38,18 @@ class TsmClientHook(private val module: XposedModule) {
 
     @Volatile
     private var cachedCards: List<InjectedHceCard> = emptyList()
+
+    @Volatile
+    private var cachedEnhancedServices: List<EnhancedHceServiceConfig> = emptyList()
+
+    @Volatile
+    private var cachedEnhancedCards: List<ResolvedEnhancedCard> = emptyList()
+
+    @Volatile
+    private var activeEnhancedCard: ResolvedEnhancedCard? = null
+
+    @Volatile
+    private var lastEnhancedRefreshMs: Long = 0L
 
     @Volatile
     private var requireFpWhenLocked: Boolean = true
@@ -50,6 +66,12 @@ class TsmClientHook(private val module: XposedModule) {
             SharedConstants.KEY_CARDS_JSON -> {
                 reloadCards()
                 coverCache.evictAll()
+            }
+
+            SharedConstants.KEY_ENHANCED_SERVICES_JSON -> {
+                reloadEnhancedServices()
+                coverCache.evictAll()
+                lastEnhancedRefreshMs = 0L
             }
 
             SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED,
@@ -77,6 +99,7 @@ class TsmClientHook(private val module: XposedModule) {
             prefs.registerOnSharedPreferenceChangeListener(prefsListener)
             reloadSettings()
             reloadCards()
+            reloadEnhancedServices()
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to init remote preferences", t)
         }
@@ -102,6 +125,72 @@ class TsmClientHook(private val module: XposedModule) {
         }
     }
 
+    private fun reloadEnhancedServices() {
+        try {
+            val json = remotePrefs?.getString(SharedConstants.KEY_ENHANCED_SERVICES_JSON, null)
+            cachedEnhancedServices = EnhancedHceServiceConfig.listFromJson(json)
+            val enabledKeys = getEnabledEnhancedServices().map { it.serviceKey }.toSet()
+            cachedEnhancedCards = cachedEnhancedCards.filter { it.service.serviceKey in enabledKeys }
+        } catch (t: Throwable) {
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to reload enhanced services", t)
+        }
+    }
+
+    private fun getEnabledEnhancedServices(): List<EnhancedHceServiceConfig> =
+        cachedEnhancedServices.filter { it.enabled }
+
+    private fun refreshEnhancedCards(context: Context?, force: Boolean = false) {
+        if (context == null) return
+        val enabledServices = getEnabledEnhancedServices()
+        if (enabledServices.isEmpty()) {
+            cachedEnhancedCards = emptyList()
+            lastEnhancedRefreshMs = 0L
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!force && now - lastEnhancedRefreshMs < ENHANCED_REFRESH_DEBOUNCE_MS) {
+            return
+        }
+        lastEnhancedRefreshMs = now
+
+        val previousByService = cachedEnhancedCards.groupBy { it.service.serviceKey }
+        val resolved = ArrayList<ResolvedEnhancedCard>()
+        for (svc in enabledServices) {
+            val version = EnhanceServiceClient.queryProtocolVersion(
+                context = context,
+                authority = svc.enhanceAuthority,
+                serviceName = svc.serviceClassName
+            )
+            if (!EnhanceProtocol.isVersionCompatible(version)) {
+                module.log(
+                    Log.WARN,
+                    MiPayHceModule.TAG,
+                    "Enhanced service ${svc.serviceKey} unsupported or unavailable (version=$version)"
+                )
+                previousByService[svc.serviceKey]?.let { resolved.addAll(it) }
+                continue
+            }
+            val cards = EnhanceServiceClient.queryCards(
+                context = context,
+                authority = svc.enhanceAuthority,
+                serviceName = svc.serviceClassName
+            )
+            if (cards != null) {
+                for (card in cards) {
+                    resolved.add(ResolvedEnhancedCard(svc, card))
+                }
+            } else {
+                module.log(
+                    Log.WARN,
+                    MiPayHceModule.TAG,
+                    "Enhanced service ${svc.serviceKey} get_cards returned null; keeping previous cache"
+                )
+                previousByService[svc.serviceKey]?.let { resolved.addAll(it) }
+            }
+        }
+        cachedEnhancedCards = resolved
+    }
+
     private fun shouldRequireFingerprint(context: Context?, card: InjectedHceCard): Boolean {
         if (card.serviceKey in forcedFpServices) return true
         if (!requireFpWhenLocked || !card.requireDeviceUnlock) return false
@@ -109,25 +198,63 @@ class TsmClientHook(private val module: XposedModule) {
         return km.isKeyguardLocked && km.isKeyguardSecure
     }
 
+    private fun shouldRequireFingerprintForEnhanced(card: ResolvedEnhancedCard): Boolean {
+        if (card.service.serviceKey in forcedFpServices) return true
+        return card.card.requiresBiometric
+    }
+
     private fun getEnabledCards(): List<InjectedHceCard> = cachedCards.filter { it.enabled }
 
     private fun findCardByAid(aid: String?): InjectedHceCard? {
-        if (aid == null || !aid.startsWith(SharedConstants.AID_PREFIX)) return null
+        if (aid == null ||
+            !aid.startsWith(SharedConstants.AID_PREFIX) ||
+            aid.startsWith(SharedConstants.ENHANCED_AID_PREFIX)
+        ) {
+            return null
+        }
         val id = aid.removePrefix(SharedConstants.AID_PREFIX)
         return cachedCards.firstOrNull { it.id == id }
     }
 
+    private fun findEnhancedCardByAid(aid: String?): ResolvedEnhancedCard? {
+        if (aid == null || !aid.startsWith(SharedConstants.ENHANCED_AID_PREFIX)) return null
+        return cachedEnhancedCards.firstOrNull { it.syntheticAid == aid }
+    }
+
     private fun createSyntheticCardInfo(context: Context?, classLoader: ClassLoader, card: InjectedHceCard): Any? {
+        return createSyntheticCardInfoInternal(
+            classLoader = classLoader,
+            syntheticAid = card.syntheticAid,
+            cardName = card.cardName,
+            isSecure = shouldRequireFingerprint(context, card)
+        )
+    }
+
+    private fun createSyntheticCardInfoForEnhanced(classLoader: ClassLoader, resolved: ResolvedEnhancedCard): Any? {
+        return createSyntheticCardInfoInternal(
+            classLoader = classLoader,
+            syntheticAid = resolved.syntheticAid,
+            cardName = resolved.card.displayName,
+            isSecure = shouldRequireFingerprintForEnhanced(resolved)
+        )
+    }
+
+    private fun createSyntheticCardInfoInternal(
+        classLoader: ClassLoader,
+        syntheticAid: String,
+        cardName: String,
+        isSecure: Boolean
+    ): Any? {
         return try {
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
             val ctor = cardInfoClass.getDeclaredConstructor(String::class.java).apply { isAccessible = true }
             val instance = ctor.newInstance(SharedConstants.SYNTHETIC_CARD_TYPE)
 
-            ReflectUtils.setField(instance, "mAid", card.syntheticAid)
-            ReflectUtils.setField(instance, "mCardName", card.cardName)
+            ReflectUtils.setField(instance, "mAid", syntheticAid)
+            ReflectUtils.setField(instance, "mCardName", cardName)
             ReflectUtils.setField(instance, "mHasIssue", true)
             ReflectUtils.setField(instance, "mCardType", SharedConstants.SYNTHETIC_CARD_TYPE)
-            ReflectUtils.setField(instance, "mIsSecure", shouldRequireFingerprint(context, card))
+            ReflectUtils.setField(instance, "mIsSecure", isSecure)
 
             val uiInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardUIInfo")
             val uiInfo = uiInfoClass.getDeclaredConstructor().newInstance()
@@ -135,7 +262,7 @@ class TsmClientHook(private val module: XposedModule) {
 
             instance
         } catch (t: Throwable) {
-            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to create synthetic CardInfo for ${card.cardName}", t)
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to create synthetic CardInfo for $cardName", t)
             null
         }
     }
@@ -145,7 +272,9 @@ class TsmClientHook(private val module: XposedModule) {
             val cls = classLoader.loadClass("com.miui.tsmclient.entity.CardInfoManager")
             val method = cls.getDeclaredMethod("hasCard")
             module.hook(method).intercept { chain ->
-                if (getEnabledCards().isNotEmpty()) return@intercept true
+                if (getEnabledCards().isNotEmpty() || getEnabledEnhancedServices().isNotEmpty()) {
+                    return@intercept true
+                }
                 chain.proceed()
             }
         } catch (t: Throwable) {
@@ -159,13 +288,17 @@ class TsmClientHook(private val module: XposedModule) {
             val ctor = cls.getDeclaredConstructor(Context::class.java, List::class.java)
             module.hook(ctor).intercept { chain ->
                 reloadCards()
-                val enabled = getEnabledCards()
-                if (enabled.isEmpty()) return@intercept chain.proceed()
-
+                reloadEnhancedServices()
                 val args = chain.args.toTypedArray()
                 val ctx = args[0] as? Context
+                refreshEnhancedCards(ctx)
+
+                val enabled = getEnabledCards()
+                val enhancedCards = cachedEnhancedCards
+                if (enabled.isEmpty() && enhancedCards.isEmpty()) return@intercept chain.proceed()
+
                 val originalList = args[1] as? List<*> ?: emptyList<Any>()
-                val merged = ArrayList<Any?>(originalList.size + enabled.size)
+                val merged = ArrayList<Any?>(originalList.size + enabled.size + enhancedCards.size)
                 val existingAids = HashSet<String>()
                 for (item in originalList) {
                     if (item != null) {
@@ -175,8 +308,13 @@ class TsmClientHook(private val module: XposedModule) {
                     }
                 }
                 for (card in enabled) {
-                    if (card.syntheticAid !in existingAids) {
+                    if (existingAids.add(card.syntheticAid)) {
                         createSyntheticCardInfo(ctx, classLoader, card)?.let { merged.add(it) }
+                    }
+                }
+                for (resolved in enhancedCards) {
+                    if (existingAids.add(resolved.syntheticAid)) {
+                        createSyntheticCardInfoForEnhanced(classLoader, resolved)?.let { merged.add(it) }
                     }
                 }
                 args[1] = merged
@@ -206,15 +344,18 @@ class TsmClientHook(private val module: XposedModule) {
 
             module.hook(targetMethod).intercept { chain ->
                 reloadCards()
-                val enabled = getEnabledCards()
-                if (enabled.isEmpty()) return@intercept chain.proceed()
-
+                reloadEnhancedServices()
                 val modelObj = chain.thisObject ?: return@intercept chain.proceed()
                 val ctx = try {
                     getContextMethod?.apply { isAccessible = true }?.invoke(modelObj) as? Context
                 } catch (_: Throwable) {
                     null
                 } ?: return@intercept chain.proceed()
+
+                refreshEnhancedCards(ctx)
+                val enabled = getEnabledCards()
+                val enhancedCards = cachedEnhancedCards
+                if (enabled.isEmpty() && enhancedCards.isEmpty()) return@intercept chain.proceed()
 
                 val cardInfoManagerClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfoManager")
                 val manager = cardInfoManagerClass.getDeclaredMethod("getInstance", Context::class.java).invoke(null, ctx)
@@ -249,10 +390,21 @@ class TsmClientHook(private val module: XposedModule) {
             module.hook(method).intercept { chain ->
                 val cardInfo = chain.getArg(0)
                 val aid = cardInfo?.let { ReflectUtils.getField(it, "mAid") as? String }
-                val injectedCard = findCardByAid(aid) ?: return@intercept chain.proceed()
                 val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                renderInjectedSlideView(view, injectedCard)
-                null
+
+                val injectedCard = findCardByAid(aid)
+                if (injectedCard != null) {
+                    renderInjectedSlideView(view, injectedCard)
+                    return@intercept null
+                }
+
+                val enhancedCard = findEnhancedCardByAid(aid)
+                if (enhancedCard != null) {
+                    renderEnhancedSlideView(view, enhancedCard)
+                    return@intercept null
+                }
+
+                chain.proceed()
             }
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SlideView", t)
@@ -260,6 +412,14 @@ class TsmClientHook(private val module: XposedModule) {
     }
 
     private fun renderInjectedSlideView(view: View, card: InjectedHceCard) {
+        renderSlideViewInternal(view, card.cardName, loadCoverBitmap(card))
+    }
+
+    private fun renderEnhancedSlideView(view: View, resolved: ResolvedEnhancedCard) {
+        renderSlideViewInternal(view, resolved.card.displayName, loadEnhancedCoverBitmap(view.context, resolved))
+    }
+
+    private fun renderSlideViewInternal(view: View, cardName: String, bitmap: Bitmap) {
         val ctx = view.context
         val res = ctx.resources
         val pkg = ctx.packageName
@@ -269,7 +429,6 @@ class TsmClientHook(private val module: XposedModule) {
             return if (id != 0) view.findViewById(id) else null
         }
 
-        val bitmap = loadCoverBitmap(card)
         view.background = RoundedBitmapDrawableFactory.create(res, bitmap).apply {
             cornerRadius = res.displayMetrics.density * 14f
             setAntiAlias(true)
@@ -280,7 +439,7 @@ class TsmClientHook(private val module: XposedModule) {
         val titleView = (findByName("card_title") as? TextView)
             ?: (ReflectUtils.getField(view, "f14998m") as? TextView)
         titleView?.apply {
-            text = card.cardName
+            text = cardName
             setTextColor(Color.WHITE)
             setShadowLayer(4f, 0f, 2f, Color.argb(140, 0, 0, 0))
             visibility = View.VISIBLE
@@ -292,6 +451,24 @@ class TsmClientHook(private val module: XposedModule) {
         (findByName("card_num_right") as? TextView)?.visibility = View.GONE
         (findByName("card_model_name") as? TextView)?.visibility = View.GONE
         (findByName("card_logo") as? ImageView)?.visibility = View.GONE
+    }
+
+    private fun loadEnhancedCoverBitmap(context: Context, resolved: ResolvedEnhancedCard): Bitmap {
+        val cacheKey = "enh_${resolved.syntheticAid}_${resolved.card.coverUri}_${resolved.effectiveAccentColor}"
+        coverCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+
+        val coverUri = resolved.card.coverUri
+        if (!coverUri.isNullOrBlank()) {
+            val decoded = EnhanceServiceClient.decodeCoverFromUri(context, coverUri)
+            if (decoded != null) {
+                coverCache.put(cacheKey, decoded)
+                return decoded
+            }
+        }
+
+        val fallback = createGradientCover(resolved.effectiveAccentColor)
+        coverCache.put(cacheKey, fallback)
+        return fallback
     }
 
     private fun loadCoverBitmap(card: InjectedHceCard): Bitmap {
@@ -354,11 +531,21 @@ class TsmClientHook(private val module: XposedModule) {
                 } ?: return@intercept chain.proceed()
 
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
-                val injectedCard = findCardByAid(aid) ?: return@intercept chain.proceed()
+                val injectedCard = findCardByAid(aid)
+                if (injectedCard != null) {
+                    val needFp = shouldRequireFingerprint(getFragmentContext(fragmentObj), injectedCard)
+                    ReflectUtils.setField(cardInfo, "mIsSecure", needFp)
+                    return@intercept needFp
+                }
 
-                val needFp = shouldRequireFingerprint(getFragmentContext(fragmentObj), injectedCard)
-                ReflectUtils.setField(cardInfo, "mIsSecure", needFp)
-                needFp
+                val enhancedCard = findEnhancedCardByAid(aid)
+                if (enhancedCard != null) {
+                    val needFp = shouldRequireFingerprintForEnhanced(enhancedCard)
+                    ReflectUtils.setField(cardInfo, "mIsSecure", needFp)
+                    return@intercept needFp
+                }
+
+                chain.proceed()
             }
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SwitchCardFragment.E7()", t)
@@ -385,14 +572,39 @@ class TsmClientHook(private val module: XposedModule) {
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
                 val context = getFragmentContext(chain.thisObject)
                 val injectedCard = findCardByAid(aid)
-
                 if (injectedCard != null) {
-                    if (context != null) sendActiveHceBroadcast(context, injectedCard)
+                    if (context != null) {
+                        clearActiveEnhancedCard(context)
+                        sendActiveHceBroadcast(context, injectedCard)
+                    }
                     postEnablePayEvent(classLoader, injectedCard.syntheticAid)
                     return@intercept null
                 }
 
-                if (context != null) sendClearHceBroadcast(context)
+                val enhancedCard = findEnhancedCardByAid(aid)
+                if (enhancedCard != null) {
+                    val prev = activeEnhancedCard
+                    if (prev != null && prev.syntheticAid != enhancedCard.syntheticAid && context != null) {
+                        notifyEnhancedDeselected(context, prev)
+                    }
+                    activeEnhancedCard = enhancedCard
+                    if (context != null) {
+                        EnhanceServiceClient.notifyCardSelectedAsync(
+                            context = context,
+                            authority = enhancedCard.service.enhanceAuthority,
+                            serviceName = enhancedCard.service.serviceClassName,
+                            cardId = enhancedCard.card.cardId
+                        )
+                        sendActiveEnhancedHceBroadcast(context, enhancedCard)
+                    }
+                    postEnablePayEvent(classLoader, enhancedCard.syntheticAid)
+                    return@intercept null
+                }
+
+                if (context != null) {
+                    clearActiveEnhancedCard(context)
+                    sendClearHceBroadcast(context)
+                }
                 chain.proceed()
             }
         } catch (t: Throwable) {
@@ -404,7 +616,10 @@ class TsmClientHook(private val module: XposedModule) {
         try {
             val adapterClass = classLoader.loadClass("com.miui.tsmclient.ui.quick.CardStackAdapter")
             module.hook(adapterClass.getDeclaredMethod("onCardsPoppedUp")).intercept { chain ->
-                (ReflectUtils.getField(chain.thisObject, "mContext") as? Context)?.let(::sendClearHceBroadcast)
+                (ReflectUtils.getField(chain.thisObject, "mContext") as? Context)?.let { ctx ->
+                    clearActiveEnhancedCard(ctx)
+                    sendClearHceBroadcast(ctx)
+                }
                 chain.proceed()
             }
         } catch (t: Throwable) {
@@ -416,7 +631,10 @@ class TsmClientHook(private val module: XposedModule) {
             for (name in listOf("onPause", "onDestroy")) {
                 try {
                     module.hook(activityClass.getDeclaredMethod(name)).intercept { chain ->
-                        (chain.thisObject as? Activity)?.let(::sendClearHceBroadcast)
+                        (chain.thisObject as? Activity)?.let { act ->
+                            clearActiveEnhancedCard(act)
+                            sendClearHceBroadcast(act)
+                        }
                         chain.proceed()
                     }
                 } catch (_: NoSuchMethodException) {
@@ -460,6 +678,36 @@ class TsmClientHook(private val module: XposedModule) {
         sendToNfcPackages(context, baseIntent)
     }
 
+    private fun sendActiveEnhancedHceBroadcast(context: Context, resolved: ResolvedEnhancedCard) {
+        val baseIntent = Intent(SharedConstants.ACTION_SET_ACTIVE_HCE).apply {
+            putExtra(SharedConstants.EXTRA_ACTIVE, true)
+            putExtra(SharedConstants.EXTRA_PACKAGE_NAME, resolved.service.packageName)
+            putExtra(SharedConstants.EXTRA_SERVICE_NAME, resolved.service.serviceClassName)
+            putExtra(SharedConstants.EXTRA_CARD_ID, resolved.card.cardId)
+            putExtra(SharedConstants.EXTRA_CARD_NAME, resolved.card.displayName)
+            putStringArrayListExtra(SharedConstants.EXTRA_AIDS, ArrayList(resolved.service.aids))
+            resolved.card.normalizedUidHex?.let { uidHex ->
+                putExtra(SharedConstants.EXTRA_CUSTOM_UID, uidHex)
+            }
+        }
+        sendToNfcPackages(context, baseIntent)
+    }
+
+    private fun clearActiveEnhancedCard(context: Context) {
+        val prev = activeEnhancedCard ?: return
+        activeEnhancedCard = null
+        notifyEnhancedDeselected(context, prev)
+    }
+
+    private fun notifyEnhancedDeselected(context: Context, resolved: ResolvedEnhancedCard) {
+        EnhanceServiceClient.notifyCardDeselectedAsync(
+            context = context,
+            authority = resolved.service.enhanceAuthority,
+            serviceName = resolved.service.serviceClassName,
+            cardId = resolved.card.cardId
+        )
+    }
+
     private fun sendClearHceBroadcast(context: Context) {
         sendToNfcPackages(context, Intent(SharedConstants.ACTION_SET_ACTIVE_HCE).apply {
             putExtra(SharedConstants.EXTRA_ACTIVE, false)
@@ -485,5 +733,9 @@ class TsmClientHook(private val module: XposedModule) {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    companion object {
+        private const val ENHANCED_REFRESH_DEBOUNCE_MS = 1_500L
     }
 }

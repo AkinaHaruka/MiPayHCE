@@ -86,4 +86,28 @@
     <string name="badge_custom_uid">UID: %1$s · %2$s</string>
     <string name="msg_uid_saved">UID profile saved and synced</string>
     <string name="msg_uid_deleted">UID profile deleted</string>
+
+    <!-- Enhanced HCE Services -->
+    <string name="badge_extended">Extended</string>
+    <string name="badge_extended_version">Extended · v%1$d</string>
+    <string name="badge_extended_incompatible">Extended · Unsupported (v%1$d)</string>
+    <string name="badge_extended_unavailable">Extended · Unsupported</string>
+    <string name="settings_extend_version_label">Extend Protocol Version</string>
+    <string name="settings_extend_version_value">%1$s (min=%2$d, max=%3$d)</string>
+    <string name="action_add_extended">Add (Extended)</string>
+    <string name="action_added_extended">Added (Extended)</string>
+    <string name="action_add_standard">Add (Standard)</string>
+    <string name="enhanced_section_title">Extended HCE Services</string>
+    <string name="enhanced_service_enabled">Dynamic discovery enabled · %1$d card(s)</string>
+    <string name="enhanced_service_disabled">Disabled (will not inject cards)</string>
+    <string name="enhanced_no_cards">No cards returned by service yet</string>
+    <string name="enhanced_uid_random">Random UID</string>
+    <string name="enhanced_uid_fixed">UID: %1$s</string>
+    <string name="badge_biometric_required">Biometric required</string>
+    <string name="action_refresh_cards">Refresh cards</string>
+    <string name="action_remove_enhanced_service">Remove extended service</string>
+    <string name="msg_enhanced_added">Added \"%1$s\" in extended mode</string>
+    <string name="msg_enhanced_already_added">\"%1$s\" is already added in extended mode</string>
+    <string name="msg_enhanced_removed">Removed extended service \"%1$s\"</string>
+    <string name="msg_enhanced_refreshed">Refreshed extended service cards</string>
 </resources>

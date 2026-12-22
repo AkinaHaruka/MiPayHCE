@@ -45,6 +45,9 @@ fun MainScreen(viewModel: MainViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsState()
     val cards by viewModel.cards.collectAsState()
     val coverBitmaps by viewModel.coverBitmaps.collectAsState()
+    val enhancedServices by viewModel.enhancedServices.collectAsState()
+    val enhancedCardsByService by viewModel.enhancedCardsByService.collectAsState()
+    val enhancedCoverBitmaps by viewModel.enhancedCoverBitmaps.collectAsState()
     val editorState by viewModel.editorState.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val requireFpWhenLocked by viewModel.requireFpWhenLocked.collectAsState()
@@ -76,6 +79,7 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     val addedServiceKeys = remember(cards) { cards.map { it.serviceKey }.toSet() }
+    val addedEnhancedServiceKeys = remember(enhancedServices) { enhancedServices.map { it.serviceKey }.toSet() }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -132,10 +136,16 @@ fun MainScreen(viewModel: MainViewModel) {
                     .padding(innerPadding),
                 cards = cards,
                 coverBitmaps = coverBitmaps,
+                enhancedServices = enhancedServices,
+                enhancedCardsByService = enhancedCardsByService,
+                enhancedCoverBitmaps = enhancedCoverBitmaps,
                 forcedFpServices = forcedFpServices,
                 onToggleEnabled = viewModel::toggleCardEnabled,
                 onEdit = viewModel::openEditEditor,
                 onDelete = viewModel::deleteCard,
+                onToggleEnhancedEnabled = viewModel::toggleEnhancedServiceEnabled,
+                onRefreshEnhanced = viewModel::refreshEnhancedServiceCards,
+                onRemoveEnhanced = viewModel::removeEnhancedService,
                 onSelectUidProfile = viewModel::selectCardUidProfile,
                 onSaveUidProfile = viewModel::saveUidProfile,
                 onDeleteUidProfile = viewModel::deleteUidProfile,
@@ -151,8 +161,10 @@ fun MainScreen(viewModel: MainViewModel) {
                 isScanning = isScanning,
                 searchQuery = searchQuery,
                 addedServiceKeys = addedServiceKeys,
+                addedEnhancedServiceKeys = addedEnhancedServiceKeys,
                 onSearchChange = viewModel::updateSearchQuery,
-                onAddService = viewModel::openAddEditor
+                onAddService = viewModel::openAddEditor,
+                onAddEnhancedService = viewModel::addEnhancedService
             )
 
             2 -> SettingsTab(
@@ -163,6 +175,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 requireFpWhenLocked = requireFpWhenLocked,
                 onRequireFpWhenLockedChange = viewModel::setRequireFpWhenLocked,
                 cards = cards,
+                enhancedServices = enhancedServices,
                 forcedFpServices = forcedFpServices,
                 onToggleForcedFpService = viewModel::toggleForcedFpService
             )

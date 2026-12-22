@@ -86,4 +86,28 @@
     <string name="badge_custom_uid">UID: %1$s · %2$s</string>
     <string name="msg_uid_saved">UID 配置已保存并同步</string>
     <string name="msg_uid_deleted">已删除该 UID 配置</string>
+
+    <!-- Enhanced HCE Services -->
+    <string name="badge_extended">扩展</string>
+    <string name="badge_extended_version">扩展 · v%1$d</string>
+    <string name="badge_extended_incompatible">扩展 · Unsupported (v%1$d)</string>
+    <string name="badge_extended_unavailable">扩展 · Unsupported</string>
+    <string name="settings_extend_version_label">Extend 扩展协议支持版本</string>
+    <string name="settings_extend_version_value">%1$s（最小 %2$d，最大 %3$d）</string>
+    <string name="action_add_extended">添加 (扩展能力)</string>
+    <string name="action_added_extended">已添加 (扩展能力)</string>
+    <string name="action_add_standard">标准添加</string>
+    <string name="enhanced_section_title">扩展 HCE 服务</string>
+    <string name="enhanced_service_enabled">已启用动态发现 · %1$d 张卡片</string>
+    <string name="enhanced_service_disabled">已停用（不会注入卡片）</string>
+    <string name="enhanced_no_cards">该服务暂未返回可添加卡片</string>
+    <string name="enhanced_uid_random">随机 UID</string>
+    <string name="enhanced_uid_fixed">UID: %1$s</string>
+    <string name="badge_biometric_required">需生物识别</string>
+    <string name="action_refresh_cards">刷新卡片</string>
+    <string name="action_remove_enhanced_service">移除扩展服务</string>
+    <string name="msg_enhanced_added">已以扩展能力添加「%1$s」</string>
+    <string name="msg_enhanced_already_added">「%1$s」已以扩展能力添加</string>
+    <string name="msg_enhanced_removed">已移除扩展服务「%1$s」</string>
+    <string name="msg_enhanced_refreshed">已刷新扩展服务卡片</string>
 </resources>

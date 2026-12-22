@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.akinachan.mipayhce.R
 import com.akinachan.mipayhce.data.model.InjectedHceCard
+import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
 import com.akinachan.mipayhce.ui.components.drawableToBitmap
 
 private data class AddedHceServiceItem(
@@ -60,6 +61,7 @@ private data class AddedHceServiceItem(
 @Composable
 fun ForcedFpServicesBottomSheet(
     cards: List<InjectedHceCard>,
+    enhancedServices: List<EnhancedHceServiceConfig>,
     forcedFpServices: Set<String>,
     onToggleService: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -68,15 +70,27 @@ fun ForcedFpServicesBottomSheet(
     var query by remember { mutableStateOf("") }
     val context = LocalContext.current
 
-    val addedServices = remember(cards) {
-        cards.groupBy { it.serviceKey }.map { (key, group) ->
-            AddedHceServiceItem(
+    val addedServices = remember(cards, enhancedServices) {
+        val byKey = LinkedHashMap<String, AddedHceServiceItem>()
+        for ((key, group) in cards.groupBy { it.serviceKey }) {
+            byKey[key] = AddedHceServiceItem(
                 serviceKey = key,
                 packageName = group.first().packageName,
                 displayNames = group.map { it.cardName }.distinct().joinToString(" / "),
                 aids = group.flatMap { it.aids }.distinct()
             )
         }
+        for (svc in enhancedServices) {
+            if (svc.serviceKey !in byKey) {
+                byKey[svc.serviceKey] = AddedHceServiceItem(
+                    serviceKey = svc.serviceKey,
+                    packageName = svc.packageName,
+                    displayNames = svc.serviceLabel.ifBlank { svc.appName },
+                    aids = svc.aids
+                )
+            }
+        }
+        byKey.values.toList()
     }
 
     val filtered = remember(addedServices, query) {

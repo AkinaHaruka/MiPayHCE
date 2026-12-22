@@ -41,6 +41,8 @@ import com.akinachan.mipayhce.R
 import com.akinachan.mipayhce.data.bridge.XposedStatus
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
+import com.akinachan.mipayhce.enhance.EnhanceProtocol
+import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
 import com.akinachan.mipayhce.ui.sheets.ForcedFpServicesBottomSheet
 
 @Composable
@@ -50,11 +52,14 @@ fun SettingsTab(
     requireFpWhenLocked: Boolean,
     onRequireFpWhenLockedChange: (Boolean) -> Unit,
     cards: List<InjectedHceCard>,
+    enhancedServices: List<EnhancedHceServiceConfig>,
     forcedFpServices: Set<String>,
     onToggleForcedFpService: (String, Boolean) -> Unit
 ) {
     var showForcedFpSheet by remember { mutableStateOf(false) }
-    val addedServiceKeys = remember(cards) { cards.map { it.serviceKey }.toSet() }
+    val addedServiceKeys = remember(cards, enhancedServices) {
+        cards.map { it.serviceKey }.toSet() + enhancedServices.map { it.serviceKey }.toSet()
+    }
     val forcedAddedCount = remember(addedServiceKeys, forcedFpServices) {
         addedServiceKeys.count { it in forcedFpServices }
     }
@@ -206,6 +211,25 @@ fun SettingsTab(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                     Text(
+                        text = stringResource(R.string.settings_extend_version_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.settings_extend_version_value,
+                            EnhanceProtocol.supportedVersionRangeLabel(),
+                            EnhanceProtocol.MIN_SUPPORTED_VERSION,
+                            EnhanceProtocol.MAX_SUPPORTED_VERSION
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    Text(
                         text = stringResource(R.string.settings_scope_label),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium
@@ -227,6 +251,7 @@ fun SettingsTab(
     if (showForcedFpSheet) {
         ForcedFpServicesBottomSheet(
             cards = cards,
+            enhancedServices = enhancedServices,
             forcedFpServices = forcedFpServices,
             onToggleService = onToggleForcedFpService,
             onDismiss = { showForcedFpSheet = false }

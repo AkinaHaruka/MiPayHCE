@@ -16,6 +16,10 @@ import com.akinachan.mipayhce.data.model.HceServiceInfo
 import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.data.model.UidProfile
 import com.akinachan.mipayhce.data.scanner.HceScanner
+import com.akinachan.mipayhce.enhance.EnhanceCard
+import com.akinachan.mipayhce.enhance.EnhanceProtocol
+import com.akinachan.mipayhce.enhance.EnhanceServiceClient
+import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +58,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _coverBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val coverBitmaps: StateFlow<Map<String, Bitmap>> = _coverBitmaps.asStateFlow()
 
+    private val _enhancedServices = MutableStateFlow<List<EnhancedHceServiceConfig>>(emptyList())
+    val enhancedServices: StateFlow<List<EnhancedHceServiceConfig>> = _enhancedServices.asStateFlow()
+
+    private val _enhancedCardsByService = MutableStateFlow<Map<String, List<EnhanceCard>>>(emptyMap())
+    val enhancedCardsByService: StateFlow<Map<String, List<EnhanceCard>>> = _enhancedCardsByService.asStateFlow()
+
+    private val _enhancedCoverBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val enhancedCoverBitmaps: StateFlow<Map<String, Bitmap>> = _enhancedCoverBitmaps.asStateFlow()
+
     private val _editorState = MutableStateFlow<EditorState?>(null)
     val editorState: StateFlow<EditorState?> = _editorState.asStateFlow()
 
@@ -70,6 +83,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _requireFpWhenLocked.value = XposedServiceBridge.loadRequireFpWhenLocked(appContext)
         _forcedFpServices.value = XposedServiceBridge.loadForcedFpServices(appContext)
         loadSavedCards()
+        loadSavedEnhancedServices()
         scanServices()
     }
 
@@ -109,6 +123,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _services.value = found
             backfillUnlockFlags(found)
+            backfillEnhancedServices(found)
             _isScanning.value = false
         }
     }
@@ -132,6 +147,176 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 XposedServiceBridge.saveCards(appContext, updated)
             }
             _cards.value = updated
+        }
+    }
+
+    private suspend fun backfillEnhancedServices(found: List<HceServiceInfo>) {
+        val current = _enhancedServices.value
+        if (current.isEmpty()) return
+        val byKey = found.associateBy { it.uniqueKey }
+        var changed = false
+        val updated = current.map { svc ->
+            val info = byKey[svc.serviceKey] ?: return@map svc
+            val newAuthority = info.enhanceAuthority ?: svc.enhanceAuthority
+            if (svc.aids != info.aids ||
+                svc.enhanceAuthority != newAuthority ||
+                svc.appName != info.appName ||
+                svc.serviceLabel != info.serviceLabel
+            ) {
+                changed = true
+                svc.copy(
+                    aids = info.aids,
+                    enhanceAuthority = newAuthority,
+                    appName = info.appName,
+                    serviceLabel = info.serviceLabel
+                )
+            } else {
+                svc
+            }
+        }
+        if (changed) {
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveEnhancedServices(appContext, updated)
+            }
+            _enhancedServices.value = updated
+        }
+    }
+
+    private fun loadSavedEnhancedServices() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                XposedServiceBridge.loadLocalEnhancedServices(appContext)
+            }
+            _enhancedServices.value = loaded
+            if (loaded.isNotEmpty()) {
+                refreshEnhancedServiceCardsInternal(loaded)
+            }
+        }
+    }
+
+    fun addEnhancedService(service: HceServiceInfo) {
+        if (!service.isEnhanced || !service.isEnhanceCompatible) return
+        val existing = _enhancedServices.value.firstOrNull { it.serviceKey == service.uniqueKey }
+        if (existing != null) {
+            _snackbarMessage.value = appContext.getString(
+                R.string.msg_enhanced_already_added,
+                service.serviceLabel.ifBlank { service.appName }
+            )
+            return
+        }
+        val authority = service.enhanceAuthority
+            ?: EnhanceProtocol.resolveAuthority(service.packageName, null)
+        val colorIndex = (service.uniqueKey.hashCode() and 0x7FFFFFFF) % SharedConstants.PRESET_ACCENT_COLORS.size
+        val config = EnhancedHceServiceConfig(
+            packageName = service.packageName,
+            serviceClassName = service.serviceClassName,
+            appName = service.appName,
+            serviceLabel = service.serviceLabel,
+            enhanceAuthority = authority,
+            aids = service.aids,
+            enabled = true,
+            accentColor = SharedConstants.PRESET_ACCENT_COLORS[colorIndex]
+        )
+        viewModelScope.launch {
+            val updated = _enhancedServices.value + config
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveEnhancedServices(appContext, updated)
+            }
+            _enhancedServices.value = updated
+            _snackbarMessage.value = appContext.getString(
+                R.string.msg_enhanced_added,
+                config.serviceLabel.ifBlank { config.appName }
+            )
+            refreshEnhancedServiceCardsInternal(listOf(config))
+        }
+    }
+
+    fun toggleEnhancedServiceEnabled(serviceKey: String, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = _enhancedServices.value.map {
+                if (it.serviceKey == serviceKey) it.copy(enabled = enabled) else it
+            }
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveEnhancedServices(appContext, updated)
+            }
+            _enhancedServices.value = updated
+        }
+    }
+
+    fun removeEnhancedService(serviceKey: String) {
+        viewModelScope.launch {
+            val target = _enhancedServices.value.firstOrNull { it.serviceKey == serviceKey } ?: return@launch
+            val updated = _enhancedServices.value.filterNot { it.serviceKey == serviceKey }
+            val stillHasManual = _cards.value.any { it.serviceKey == serviceKey }
+            val updatedForced = if (!stillHasManual && serviceKey in _forcedFpServices.value) {
+                _forcedFpServices.value - serviceKey
+            } else {
+                null
+            }
+            withContext(Dispatchers.IO) {
+                XposedServiceBridge.saveEnhancedServices(appContext, updated)
+                if (updatedForced != null) {
+                    XposedServiceBridge.saveForcedFpServices(appContext, updatedForced)
+                }
+            }
+            _enhancedServices.value = updated
+            _enhancedCardsByService.value = _enhancedCardsByService.value - serviceKey
+            if (updatedForced != null) {
+                _forcedFpServices.value = updatedForced
+            }
+            _snackbarMessage.value = appContext.getString(
+                R.string.msg_enhanced_removed,
+                target.serviceLabel.ifBlank { target.appName }
+            )
+        }
+    }
+
+    fun refreshEnhancedServiceCards(serviceKey: String? = null) {
+        val targets = if (serviceKey != null) {
+            _enhancedServices.value.filter { it.serviceKey == serviceKey }
+        } else {
+            _enhancedServices.value
+        }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            refreshEnhancedServiceCardsInternal(targets)
+            _snackbarMessage.value = appContext.getString(R.string.msg_enhanced_refreshed)
+        }
+    }
+
+    private suspend fun refreshEnhancedServiceCardsInternal(targets: List<EnhancedHceServiceConfig>) {
+        val (fetchedCards, fetchedBitmaps) = withContext(Dispatchers.IO) {
+            val cardsMap = HashMap<String, List<EnhanceCard>>()
+            val bitmapsMap = HashMap<String, Bitmap>()
+            for (svc in targets) {
+                val version = EnhanceServiceClient.queryProtocolVersion(
+                    context = appContext,
+                    authority = svc.enhanceAuthority,
+                    serviceName = svc.serviceClassName
+                )
+                if (!EnhanceProtocol.isVersionCompatible(version)) continue
+                val cards = EnhanceServiceClient.queryCards(
+                    context = appContext,
+                    authority = svc.enhanceAuthority,
+                    serviceName = svc.serviceClassName
+                ) ?: continue
+                cardsMap[svc.serviceKey] = cards
+                for (card in cards) {
+                    val uri = card.coverUri ?: continue
+                    if (uri !in bitmapsMap) {
+                        EnhanceServiceClient.decodeCoverFromUri(appContext, uri)?.let { bmp ->
+                            bitmapsMap[uri] = bmp
+                        }
+                    }
+                }
+            }
+            cardsMap to bitmapsMap
+        }
+        if (fetchedCards.isNotEmpty()) {
+            _enhancedCardsByService.value = _enhancedCardsByService.value + fetchedCards
+        }
+        if (fetchedBitmaps.isNotEmpty()) {
+            _enhancedCoverBitmaps.value = _enhancedCoverBitmaps.value + fetchedBitmaps
         }
     }
 
@@ -389,7 +574,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCard(card: InjectedHceCard) {
         viewModelScope.launch {
             val updated = _cards.value.filterNot { it.id == card.id }
-            val stillHasService = updated.any { it.serviceKey == card.serviceKey }
+            val stillHasService = updated.any { it.serviceKey == card.serviceKey } ||
+                _enhancedServices.value.any { it.serviceKey == card.serviceKey }
             val updatedForced = if (!stillHasService && card.serviceKey in _forcedFpServices.value) {
                 _forcedFpServices.value - card.serviceKey
             } else {
