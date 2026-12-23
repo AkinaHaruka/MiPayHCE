@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -35,6 +37,7 @@ jobs:
         run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
 
       - name: Prepare Release Assets
+        id: prepare
         env:
           TAG_NAME: ${{ github.ref_name }}
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
@@ -47,6 +50,8 @@ jobs:
 
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           SIGNED_OUT="release_assets/MiPayHCE-${TAG_NAME}-release.apk"
+          IS_SIGNED="false"
+          SIGNED_APK=""
 
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 -d > signing.keystore
@@ -59,12 +64,187 @@ jobs:
               --out "$SIGNED_OUT" \
               "$UNSIGNED_APK"
             rm -f signing.keystore
+            IS_SIGNED="true"
+            SIGNED_APK="$SIGNED_OUT"
           else
             cp "$UNSIGNED_APK" "release_assets/MiPayHCE-${TAG_NAME}-release-unsigned.apk"
           fi
 
+          TARGET_APK="${SIGNED_APK:-$UNSIGNED_APK}"
+          VERSION_CODE=""
+          VERSION_NAME=""
+          AAPT2="$(ls -1 "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$AAPT2" ] && [ -f "$TARGET_APK" ]; then
+            BADGING="$("$AAPT2" dump badging "$TARGET_APK" | head -n 1 || true)"
+            VERSION_CODE="$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+            VERSION_NAME="$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          fi
+
+          if [ -z "$VERSION_CODE" ]; then
+            VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)"
+          fi
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          fi
+
+          {
+            echo "version_code=$VERSION_CODE"
+            echo "version_name=$VERSION_NAME"
+            echo "is_signed=$IS_SIGNED"
+            echo "signed_apk=$SIGNED_APK"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate Release Notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import subprocess
+          import sys
+          import urllib.parse
+          import urllib.request
+
+          tag_name = os.environ["TAG_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ.get("GITHUB_TOKEN", "")
+
+          def run_git(*args):
+              return subprocess.run(
+                  ["git", *args],
+                  check=False,
+                  capture_output=True,
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+              )
+
+          prev_res = run_git("describe", "--tags", "--abbrev=0", f"{tag_name}^")
+          prev_tag = prev_res.stdout.strip() if prev_res.returncode == 0 else ""
+          commit_range = f"{prev_tag}..{tag_name}" if prev_tag else tag_name
+
+          log_res = run_git("log", "--no-merges", "--pretty=format:%H%x1f%h%x1f%s", commit_range)
+          changelog_raw = log_res.stdout.strip()
+          if not changelog_raw:
+              log_res = run_git("log", "--pretty=format:%H%x1f%h%x1f%s", commit_range)
+              changelog_raw = log_res.stdout.strip()
+
+          changelog_lines = []
+          for line in changelog_raw.splitlines():
+              parts = line.split("\x1f", 2)
+              if len(parts) == 3:
+                  full_hash, short_hash, subject = parts
+                  changelog_lines.append(
+                      f"- {subject} ([{short_hash}](https://github.com/{repo}/commit/{full_hash}))"
+                  )
+
+          sha_to_login = {}
+          try:
+              if prev_tag:
+                  prev_q = urllib.parse.quote(prev_tag, safe="")
+                  tag_q = urllib.parse.quote(tag_name, safe="")
+                  url = f"https://api.github.com/repos/{repo}/compare/{prev_q}...{tag_q}"
+              else:
+                  tag_q = urllib.parse.quote(tag_name, safe="")
+                  url = f"https://api.github.com/repos/{repo}/commits?sha={tag_q}&per_page=100"
+
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "release-ci",
+              }
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+
+              commits = data.get("commits", []) if prev_tag else data
+              for commit in commits:
+                  sha = commit.get("sha")
+                  author = commit.get("author") or {}
+                  login = author.get("login")
+                  if sha and login:
+                      sha_to_login[sha] = login
+          except Exception as exc:
+              print(f"Warning: failed to resolve GitHub usernames via API: {exc}", file=sys.stderr)
+
+          authors_res = run_git("log", "--pretty=format:%H%x1f%an%x1f%ae", commit_range)
+          seen = set()
+          contributors = []
+          for line in authors_res.stdout.splitlines():
+              parts = line.split("\x1f", 2)
+              if len(parts) != 3:
+                  continue
+              sha, name, email = parts
+              login = sha_to_login.get(sha)
+              if login:
+                  key = f"@{login.lower()}"
+                  display = f"@{login}"
+              else:
+                  key = email.lower() if email else name.lower()
+                  display = name
+              if key and key not in seen:
+                  seen.add(key)
+                  contributors.append(f"- {display}")
+
+          sections = [
+              "## 更新日志",
+              "\n".join(changelog_lines) if changelog_lines else "- 无变更记录",
+              "",
+              "## 贡献者",
+              "\n".join(contributors) if contributors else "- 暂无",
+          ]
+          if prev_tag:
+              sections.extend([
+                  "",
+                  f"**完整变更记录**: https://github.com/{repo}/compare/{prev_tag}...{tag_name}",
+              ])
+
+          notes = "\n".join(sections) + "\n"
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+
+          print(notes)
+          EOF
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: release_notes.md
           files: release_assets/*.apk
+
+      - name: Sync Release to Xposed-Modules-Repo
+        env:
+          GH_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN }}
+          XPOSED_REPO: Xposed-Modules-Repo/com.akinachan.mipayhce
+          VERSION_CODE: ${{ steps.prepare.outputs.version_code }}
+          VERSION_NAME: ${{ steps.prepare.outputs.version_name }}
+          IS_SIGNED: ${{ steps.prepare.outputs.is_signed }}
+          SIGNED_APK: ${{ steps.prepare.outputs.signed_apk }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::XPOSED_REPO_TOKEN is not set; skipping sync to Xposed-Modules-Repo."
+            exit 0
+          fi
+
+          if [ "$IS_SIGNED" != "true" ] || [ ! -f "$SIGNED_APK" ]; then
+            echo "::warning::Signed release APK not found; skipping sync to Xposed-Modules-Repo."
+            exit 0
+          fi
+
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "::error::Failed to extract versionCode/versionName."
+            exit 1
+          fi
+
+          XPOSED_TAG="${VERSION_CODE}-${VERSION_NAME}"
+          if gh release view "$XPOSED_TAG" --repo "$XPOSED_REPO" >/dev/null 2>&1; then
+            gh release edit "$XPOSED_TAG" --repo "$XPOSED_REPO" --title "$VERSION_NAME" --notes-file release_notes.md
+            gh release upload "$XPOSED_TAG" "$SIGNED_APK" --repo "$XPOSED_REPO" --clobber
+          else
+            gh release create "$XPOSED_TAG" "$SIGNED_APK" --repo "$XPOSED_REPO" --target main --title "$VERSION_NAME" --notes-file release_notes.md
+          fi

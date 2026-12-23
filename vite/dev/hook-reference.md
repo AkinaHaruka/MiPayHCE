@@ -281,7 +281,7 @@ HceApduForwarder ◄──► 目标 HostApduService
 - **Hook 行为**：存在有效 HCE 目标时构造新 `modifiedMap`：
   1. 仅保留原表中 `isOnHost == true` 的条目，并强制修改为 `route = 0`、`power = 0x39`。
   2. 为目标 HCE 服务的每一个真实 AID 新建 `AidEntry`（`isOnHost = true`、`offHostSE = null`、`route = 0`、`power = 0x39`），按后缀 `*` / `#` 分别标注 `AID_INFO_PREFIX (0x10)`、`AID_INFO_SUBSET (0x20)` 或 `AID_INFO_EXACT (0x00)` 后写入 `modifiedMap`。
-  3. 以 `(modifiedMap, true)`（`force = true`）调用 `chain.proceed(...)`。无目标时放行原方法。
+  3. 透传原始 `force` 参数调用 `chain.proceed(arrayOf(modifiedMap, force))`，避免把后台 `updateRoutingLocked(false)` 强行变成 `force = true` 从而误触发 `commitRouting()` 掐断正在进行的 RF 会话。无目标时放行原方法。
 - **影响范围**：NFCC 的 AID 硬件路由表及多应用 AID 仲裁结果。
 - **设计目的**：过滤掉会抢占请求的 off-host（eSE）AID 路由，并强制将目标 HCE 服务的真实 AID 路由到 Host 且支持全电源状态。
 

@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
@@ -42,37 +44,51 @@ class NfcServiceHook(private val module: XposedModule) {
 
     private val bypassDefaultSeSpoof = ThreadLocal<Boolean>()
     private val receiverRegistered = AtomicBoolean(false)
+    private val deferredHandler = Handler(Looper.getMainLooper())
+    private val pendingActionLock = Any()
+
+    @Volatile
+    private var pendingPostSessionAction: (() -> Unit)? = null
+
+    private val pendingSessionTimeoutRunnable = Runnable {
+        flushPendingRoutingAction("rf_session_timeout")
+    }
     private val routingController = NfcRoutingController(module)
 
     private val stateManager: NfcTargetStateManager = NfcTargetStateManager(
         module = module,
         onApplyTarget = { target, reason ->
-            sessionIntercepted = false
-            forwarder?.unbind()
-            forwarder = null
+            executeOrDeferRoutingAction(reason) {
+                val effectiveTarget = stateManager.currentValidTarget() ?: target
+                sessionIntercepted = false
+                forwarder?.unbind()
+                forwarder = null
 
-            routingController.reapplyNfccRouting(
-                nfcServiceProvider = { nfcServiceInstance },
-                activeTargetProvider = { stateManager.currentValidTarget() },
-                reason = reason
-            )
+                routingController.reapplyNfccRouting(
+                    nfcServiceProvider = { nfcServiceInstance },
+                    activeTargetProvider = { stateManager.currentValidTarget() },
+                    reason = reason
+                )
 
-            try {
-                ensureForwarder(target).prepareBind()
-            } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to pre-bind HCE service", t)
+                try {
+                    ensureForwarder(effectiveTarget).prepareBind()
+                } catch (t: Throwable) {
+                    module.log(Log.WARN, MiPayHceModule.TAG, "Failed to pre-bind HCE service", t)
+                }
             }
         },
         onRestoreEse = { reason ->
-            sessionIntercepted = false
-            forwarder?.unbind()
-            forwarder = null
+            executeOrDeferRoutingAction("restore:$reason") {
+                sessionIntercepted = false
+                forwarder?.unbind()
+                forwarder = null
 
-            routingController.reapplyNfccRouting(
-                nfcServiceProvider = { nfcServiceInstance },
-                activeTargetProvider = { stateManager.currentValidTarget() },
-                reason = "restore:$reason"
-            )
+                routingController.reapplyNfccRouting(
+                    nfcServiceProvider = { nfcServiceInstance },
+                    activeTargetProvider = { stateManager.currentValidTarget() },
+                    reason = "restore:$reason"
+                )
+            }
         }
     )
 
@@ -265,7 +281,8 @@ class NfcServiceHook(private val module: XposedModule) {
                     }
                 }
 
-                chain.proceed(arrayOf<Any?>(modifiedMap, true))
+                val force = (chain.getArg(1) as? Boolean) ?: false
+                chain.proceed(arrayOf<Any?>(modifiedMap, force))
             }
             module.log(Log.INFO, MiPayHceModule.TAG, "Installed AidRoutingManager hooks")
         } catch (t: Throwable) {
@@ -325,6 +342,7 @@ class NfcServiceHook(private val module: XposedModule) {
                         forwarder?.onDeactivated()
                         sessionIntercepted = false
                     }
+                    flushPendingRoutingAction("rf_deactivated")
                     chain.proceed()
                 }
             }
@@ -398,7 +416,34 @@ class NfcServiceHook(private val module: XposedModule) {
         }
     }
 
+    private fun executeOrDeferRoutingAction(reason: String, action: () -> Unit) {
+        if (sessionIntercepted) {
+            synchronized(pendingActionLock) {
+                pendingPostSessionAction = action
+            }
+            deferredHandler.removeCallbacks(pendingSessionTimeoutRunnable)
+            deferredHandler.postDelayed(pendingSessionTimeoutRunnable, RF_SESSION_DEFER_TIMEOUT_MS)
+            module.log(
+                Log.INFO,
+                MiPayHceModule.TAG,
+                "Deferring routing update ($reason) while RF session is active"
+            )
+            return
+        }
+        action()
+    }
+
+    private fun flushPendingRoutingAction(trigger: String) {
+        deferredHandler.removeCallbacks(pendingSessionTimeoutRunnable)
+        val action = synchronized(pendingActionLock) {
+            pendingPostSessionAction.also { pendingPostSessionAction = null }
+        } ?: return
+        module.log(Log.INFO, MiPayHceModule.TAG, "Flushing deferred routing update ($trigger)")
+        action()
+    }
+
     companion object {
         private const val RF_ON_DEBOUNCE_MS = 2_000L
+        private const val RF_SESSION_DEFER_TIMEOUT_MS = 5_000L
     }
 }

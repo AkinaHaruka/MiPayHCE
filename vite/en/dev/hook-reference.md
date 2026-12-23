@@ -278,7 +278,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/nfc/NfcServiceHook.kt`
 #### 29. `AidRoutingManager#configureRouting(HashMap, boolean)`
 - **Target class & method**: `com.android.nfc.cardemulation.AidRoutingManager#configureRouting(java.util.HashMap, boolean)`
 - **Original purpose**: Commits the AID routing table and `force` flag to the NFCC.
-- **Hook behavior**: When an HCE target is active, builds a new `modifiedMap` that retains only `isOnHost == true` entries forced to `route = 0, power = 0x39`, appends new `AidEntry` objects for each real AID of the target service (exact `0x00`, `*` prefix `0x10`, `#` subset `0x20`, all on-host with `power = 0x39`), and calls `chain.proceed(arrayOf(modifiedMap, true))`. Otherwise proceeds normally.
+- **Hook behavior**: When an HCE target is active, builds a new `modifiedMap` that retains only `isOnHost == true` entries forced to `route = 0, power = 0x39`, appends new `AidEntry` objects for each real AID of the target service (exact `0x00`, `*` prefix `0x10`, `#` subset `0x20`, all on-host with `power = 0x39`), and calls `chain.proceed(arrayOf(modifiedMap, force))` preserving the original `force` flag so background `updateRoutingLocked(false)` calls do not spuriously trigger `commitRouting()` and drop an active RF session. Otherwise proceeds normally.
 - **Impact**: Hardware AID routing table and AID conflict resolution.
 - **Purpose**: Eliminates off-host eSE AID preemption and ensures all target service AIDs route to Host across all power states.
 

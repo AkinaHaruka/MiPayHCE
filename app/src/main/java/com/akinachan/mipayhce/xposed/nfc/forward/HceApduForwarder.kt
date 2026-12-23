@@ -8,10 +8,12 @@ import android.content.ServiceConnection
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Process
 import android.os.UserHandle
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
@@ -32,7 +34,7 @@ class HceApduForwarder(
     private var isBound = false
     private var isBinding = false
 
-    private val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
+    private val replyMessenger = Messenger(object : Handler(replyLooper) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
                 MSG_RESPONSE_APDU -> {
@@ -204,5 +206,12 @@ class HceApduForwarder(
         private const val MSG_DEACTIVATED = 2
         private const val MSG_UNHANDLED = 3
         private val SW_UNKNOWN_ERROR = byteArrayOf(0x6F.toByte(), 0x00.toByte())
+
+        private val replyLooper: Looper by lazy {
+            HandlerThread("MiPayHCE-Reply", Process.THREAD_PRIORITY_DISPLAY).apply {
+                isDaemon = true
+                start()
+            }.looper
+        }
     }
 }
