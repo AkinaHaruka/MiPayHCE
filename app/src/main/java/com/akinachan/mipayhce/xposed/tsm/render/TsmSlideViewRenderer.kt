@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm
+package com.akinachan.mipayhce.xposed.tsm.render
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -7,7 +7,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.LruCache
@@ -22,6 +26,7 @@ import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
 
 internal class TsmSlideViewRenderer(private val module: XposedModule) {
@@ -42,6 +47,48 @@ internal class TsmSlideViewRenderer(private val module: XposedModule) {
             resolved.card.displayName,
             loadEnhancedCoverBitmap(view.context, resolved)
         )
+    }
+
+    fun createSettingsIconDrawable(context: Context, aid: String, cardStore: TsmCardStore): Drawable? {
+        val rawBitmap = cardStore.findCardByAid(aid)?.let { loadCoverBitmap(it) }
+            ?: cardStore.findEnhancedCardByAid(aid)?.let { loadEnhancedCoverBitmap(context, it) }
+            ?: return null
+        val res = context.resources
+        val pkg = context.packageName
+        val wId = res.getIdentifier("set_swiping_card_bg_width", "dimen", pkg)
+        val hId = res.getIdentifier("set_swiping_card_bg_height", "dimen", pkg)
+        val density = res.displayMetrics.density
+        val targetW = if (wId != 0) res.getDimensionPixelSize(wId) else (density * 52f).toInt()
+        val targetH = if (hId != 0) res.getDimensionPixelSize(hId) else (density * 33f).toInt()
+        val scaled = if (targetW > 0 && targetH > 0) {
+            Bitmap.createScaledBitmap(rawBitmap, targetW, targetH, true)
+        } else {
+            rawBitmap
+        }
+        return RoundedBitmapDrawableFactory.create(res, scaled).apply {
+            cornerRadius = density * 4f
+            setAntiAlias(true)
+        }
+    }
+
+    fun createNotificationIcon(context: Context, aid: String, cardStore: TsmCardStore): Icon? {
+        val rawBitmap = cardStore.findCardByAid(aid)?.let { loadCoverBitmap(it) }
+            ?: cardStore.findEnhancedCardByAid(aid)?.let { loadEnhancedCoverBitmap(context, it) }
+            ?: return null
+        val density = context.resources.displayMetrics.density
+        val targetW = (density * 64f).toInt().coerceAtLeast(1)
+        val targetH = (density * 40f).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(rawBitmap, targetW, targetH, true)
+        val rounded = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(rounded)
+        val radius = density * 6f
+        val path = Path().apply {
+            addRoundRect(RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()), radius, radius, Path.Direction.CW)
+        }
+        canvas.clipPath(path)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(scaled, 0f, 0f, paint)
+        return Icon.createWithBitmap(rounded)
     }
 
     private fun renderSlideViewInternal(view: View, cardName: String, bitmap: Bitmap) {

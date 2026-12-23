@@ -4,7 +4,7 @@
 
 To work with MiPayHCE, build a standard `HostApduService` following the [official Android HCE guide](https://developer.android.com/develop/connectivity/nfc/hce): declare the `HOST_APDU_SERVICE` intent-filter, list static AIDs in `@xml/apduservice`, and handle ISO 14443-4 APDUs in `processCommandApdu`.
 
-You do not need a MiPayHCE SDK, and your app does not have to deal with MiPay injection or NFCC routing. MiPayHCE handles card picker injection, routing takeover and restore, lockscreen fingerprint checks, and APDU forwarding.
+You do not need a MiPayHCE SDK, and your app does not have to deal with MiPay injection or NFCC routing. MiPayHCE handles picker and default card injection, routing takeover and restore, lockscreen fingerprint checks, and APDU forwarding. Static AIDs declared in `@xml/apduservice` (and AIDs provided by extended cards) are exposed through `CardInfo.getAids()` so Xiaomi's Smart Card Selection engine can match readers automatically.
 
 ## Random UID limitation and fixed UID support
 
@@ -23,10 +23,11 @@ Fixed UID only configures the ISO 14443-3A anti-collision UID; it does not emula
 
 Under standard Android HCE rules, a reader must first send a `SELECT AID` command so Android can match a declared AID and route APDUs to the target `HostApduService`. Because of that, stock Android HCE cannot talk to smart card systems that skip AID selection.
 
-While an injected card is selected in MiPay, MiPayHCE hooks `HostEmulationManager` and NFCC default routing to forward every incoming ISO-DEP APDU directly to the active `HostApduService`, without requiring a prior `SELECT AID` match.
+While an injected card is selected in MiPay or active as the default HCE card, MiPayHCE hooks `HostEmulationManager` and NFCC default routing to forward every incoming ISO-DEP APDU directly to the active `HostApduService`, without requiring a prior `SELECT AID` match.
 
 ## Next steps
 
 - [Enhance Protocol (v2)](/en/dev/enhance-protocol): dynamic multi-card discovery, `content://` covers, per-card UIDs / ATS, biometrics, and switch callbacks.
 - [Technical notes and building](/en/dev/technical-notes): hardware safety, routing and forwarding internals, protocol version config, and building from source.
+- [Hook reference](/en/dev/hook-reference): `com.miui.tsmclient` and `com.android.nfc` hook tables, NCI parameters, dual-slot state machine, and `xposed/` layout.
 - [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator): sample project implementing the extended protocol.

@@ -10,7 +10,6 @@ object SharedConstants {
 
     const val AID_PREFIX = "MIPAY_HCE:"
     const val ENHANCED_AID_PREFIX = "MIPAY_HCE:ENH:"
-    const val SYNTHETIC_CARD_TYPE = "MIPAY_HCE"
 
     const val COVER_WIDTH = 1012
     const val COVER_HEIGHT = 638
@@ -24,12 +23,16 @@ object SharedConstants {
     const val EXTRA_AIDS = "aids"
     const val EXTRA_CUSTOM_UID = "custom_uid"
     const val EXTRA_CUSTOM_ATS = "custom_ats"
+    const val EXTRA_PERSISTENT = "persistent"
 
     const val PKG_TSM_CLIENT = "com.miui.tsmclient"
     const val PKG_ANDROID_NFC = "com.android.nfc"
     const val PKG_GOOGLE_NFC = "com.google.android.nfc"
 
     const val ACTIVE_TARGET_TTL_MS = 65_000L
+
+    fun isSyntheticAid(aid: String?): Boolean =
+        aid != null && aid.startsWith(AID_PREFIX)
 
     val PRESET_ACCENT_COLORS = listOf(
         0xFF1A73E8.toInt(), // Material Blue

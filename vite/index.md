@@ -4,7 +4,7 @@ layout: home
 hero:
   name: MiPay HCE
   text: 小米 MiPay HCE 卡面注入与扩展平台
-  tagline: 基于 libxposed API 102 与 Material 3，把手机里的 HCE 服务注入双击电源键选卡页，并在刷卡时接管 NFCC 路由和 UID。
+  tagline: 基于 libxposed API 102 与 Material 3，把手机里的 HCE 服务注入小米 MiPay 双击选卡页、默认卡与智能选卡，并动态接管 NFCC 路由和 UID。
   actions:
     - theme: brand
       text: 用户手册
@@ -23,10 +23,10 @@ features:
     details: 第三方 HCE 应用通过 ContentProvider 在运行时提供多张卡片、content:// 卡面图、单卡 UID / ATS、生物识别要求和切卡回调。
   - title: 自定义卡面与 UID
     details: 可从相册裁剪 1012×638 卡面或选择渐变主题色，并通过底层 NCI 控制配置 4 / 7 / 10 字节十六进制 UID。
-  - title: NFCC 硬件路由接管
-    details: 选中注入卡时临时把易失性 RAM 路由表切到 HOST 并转发 APDU，切回真卡、退出页面或超时后恢复 eSE 路由。
-  - title: 原生指纹验证
-    details: 复用小米原生指纹弹窗，支持 requireDeviceUnlock 服务锁屏验密和按服务强制要求指纹。
-  - title: 无条件 APDU 转发
-    details: 选中卡片期间直接转发全部 ISO-DEP APDU，不要求读卡器先发 SELECT AID，兼容不使用 AID 选择的智能卡系统。
+  - title: 默认卡与智能选卡
+    details: 注入卡片可直接设为 MiPay 默认卡，或接入智能选卡、定时切卡与地理围栏，支持息屏与锁屏贴卡刷卡并拉起原生通知或灵动岛提示。
+  - title: 双槽位 NFCC 路由
+    details: 分离常驻默认卡与 65 秒临时选卡槽位，退出选卡页、切回真卡或超时后自动回退默认 HCE 卡或恢复 eSE 路由。
+  - title: 原生指纹验证与安全隔离
+    details: 复用小米原生指纹弹窗并支持按服务强制验密；虚拟卡仅以只读方式注入列表，不写入 MiPay 数据库、云端或 eSE。
 ---

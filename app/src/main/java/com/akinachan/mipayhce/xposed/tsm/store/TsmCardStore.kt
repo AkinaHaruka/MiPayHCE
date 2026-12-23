@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm
+package com.akinachan.mipayhce.xposed.tsm.store
 
 import android.app.KeyguardManager
 import android.content.Context
@@ -175,6 +175,13 @@ internal class TsmCardStore(
     fun findEnhancedCardByAid(aid: String?): ResolvedEnhancedCard? {
         if (aid == null || !aid.startsWith(SharedConstants.ENHANCED_AID_PREFIX)) return null
         return cachedEnhancedCards.firstOrNull { it.syntheticAid == aid }
+    }
+
+    fun getRealAidsForSyntheticAid(aid: String?): List<String> {
+        if (!SharedConstants.isSyntheticAid(aid)) return emptyList()
+        findCardByAid(aid)?.let { return it.aids }
+        findEnhancedCardByAid(aid)?.let { return it.service.aids }
+        return emptyList()
     }
 
     fun shouldRequireFingerprint(context: Context?, card: InjectedHceCard): Boolean {

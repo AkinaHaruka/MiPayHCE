@@ -2,10 +2,14 @@
 
 ## 硬件安全性与路由机制
 
-- 路由修改只作用于 NFCC 控制器的易失性 RAM 监听模式路由表（`defaultRoute`、`defaultIsoDepRoute` 和目标 AID 表项切换至 HOST `0x00`，`powerState = 0x11`），调用序列与小米官方 `MiNfcAdapterService.setSeRouting()` 一致。模块不写固件、不擦写 Flash，也不触碰 eSE 内已有卡片数据。
-- 模块不调用 `setDefaultWallet()`，不会修改系统默认钱包配置。即使发生异常，开关一次手机 NFC 就能完整恢复原生 eSE 路由。
-- 接管期间拦截 `HostEmulationManager.onHostEmulationData(byte[])`，通过 `Messenger` 转发至目标 `HostApduService`，并由 `NfcService.sendData(byte[])` 回传响应；未选中注入卡时直接放行。
-- 切回真卡、展开卡包、退出页面或超过 65 秒超时后自动恢复 eSE 路由。
+- 路由修改只作用于 NFCC 控制器的易失性 RAM 监听模式路由表，默认路由项设置为 `HOST_DEFAULT_ROUTE_ENTRY = 0x0039`（HOST `0x00`，`powerState = 0x39`，覆盖亮屏/息屏与锁屏/解锁四种状态），并将 Protocol ISO-DEP（`2, 1`）、Tech A/B/F（`1, 7`）及目标 AID 表项切到 HOST `0x00`（NCI 1.0 下同时设置 `2, 32` 与 `2, 4`）。模块不写固件、不擦写 Flash，也不触碰 eSE 内已有卡片数据。
+- 模块不调用 `setDefaultWallet()`，不会修改系统默认钱包配置。`NfcService$*.getSeRouting()` 通过 `ThreadLocal` 旁路 `getDefaultSeSetting()` 伪装，让小米钱包等外部调用方仍读取真实的默认钱包设置。异常情况下开关一次手机 NFC 即可恢复原生 eSE 路由。
+- `com.android.nfc` 内维护双槽位状态机（`NfcTargetStateManager`）：常驻槽位 `defaultTarget` 对应默认卡、智能选卡、定时与地理围栏激活，临时槽位 `transientTarget` 对应双击选卡页选择（65 秒 TTL）。新目标与当前已激活路由配置一致时跳过 NFCC 重置，避免打断正在进行的刷卡。
+- `com.miui.tsmclient` 侧采用三道隔离防线：在 `CardInfoManager.getAll()` 返回副本中做只读注入（不修改内部 `mList`），在 `CardInfoManager.put()` / `Editor.put()` 过滤合成 AID 防止落盘，并在 `updateCards`、`update`、`deleteCard`、`processCard`、`issue`、`transferOut`、`returnCard` 中短路拦截虚拟卡，阻断 eSE 与云端接口调用。
+- 接管期间拦截 `HostEmulationManager.onHostEmulationData(byte[])`，通过 `Messenger` 转发至目标 `HostApduService`，并由 `NfcService.sendData(byte[])` 回传响应；未激活 HCE 卡时直接放行。
+- 退出双击选卡页、展开卡包、切回真卡或临时槽位 65 秒超时后，存在默认 HCE 卡时回退到默认卡，否则恢复 eSE 路由。
+
+完整的 Hook 签名表、NCI 参数列表与目录结构见 [Hook 参考](/dev/hook-reference)。
 
 ## 能力边界与兼容性
 

@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm
+package com.akinachan.mipayhce.xposed.tsm.bridge
 
 import android.content.Context
 import android.content.Intent
@@ -10,6 +10,7 @@ import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.xposed.MiPayHceModule
+import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
 
 internal class TsmActivationNotifier(private val module: XposedModule) {
@@ -19,15 +20,25 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun activateStandardCard(context: Context?, classLoader: ClassLoader, card: InjectedHceCard) {
+    fun activateStandardCard(
+        context: Context?,
+        classLoader: ClassLoader,
+        card: InjectedHceCard,
+        persistent: Boolean = false
+    ) {
         if (context != null) {
             clearActiveEnhancedCard(context)
-            sendActiveHceBroadcast(context, card)
+            sendActiveHceBroadcast(context, card, persistent)
         }
         postEnablePayEvent(classLoader, card.syntheticAid)
     }
 
-    fun activateEnhancedCard(context: Context?, classLoader: ClassLoader, resolved: ResolvedEnhancedCard) {
+    fun activateEnhancedCard(
+        context: Context?,
+        classLoader: ClassLoader,
+        resolved: ResolvedEnhancedCard,
+        persistent: Boolean = false
+    ) {
         val prev = activeEnhancedCard
         if (prev != null && prev.syntheticAid != resolved.syntheticAid && context != null) {
             notifyEnhancedDeselected(context, prev)
@@ -40,15 +51,39 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
                 serviceName = resolved.service.serviceClassName,
                 cardId = resolved.card.cardId
             )
-            sendActiveEnhancedHceBroadcast(context, resolved)
+            sendActiveEnhancedHceBroadcast(context, resolved, persistent)
         }
         postEnablePayEvent(classLoader, resolved.syntheticAid)
     }
 
-    fun deactivate(context: Context?) {
+    fun activateBySyntheticAid(
+        context: Context?,
+        classLoader: ClassLoader,
+        cardStore: TsmCardStore,
+        aid: String,
+        persistent: Boolean
+    ): Boolean {
+        val injectedCard = cardStore.findCardByAid(aid)
+        if (injectedCard != null) {
+            activateStandardCard(context, classLoader, injectedCard, persistent)
+            return true
+        }
+        val enhancedCard = cardStore.findEnhancedCardByAid(aid)
+        if (enhancedCard != null) {
+            activateEnhancedCard(context, classLoader, enhancedCard, persistent)
+            return true
+        }
+        return false
+    }
+
+    fun deactivate(context: Context?, persistent: Boolean = false) {
         if (context == null) return
         clearActiveEnhancedCard(context)
-        sendClearHceBroadcast(context)
+        sendClearHceBroadcast(context, persistent)
+    }
+
+    fun deactivateDefault(context: Context?) {
+        deactivate(context, persistent = true)
     }
 
     private fun clearActiveEnhancedCard(context: Context) {
@@ -84,9 +119,10 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
         }, 50L)
     }
 
-    private fun sendActiveHceBroadcast(context: Context, card: InjectedHceCard) {
+    private fun sendActiveHceBroadcast(context: Context, card: InjectedHceCard, persistent: Boolean) {
         val baseIntent = Intent(SharedConstants.ACTION_SET_ACTIVE_HCE).apply {
             putExtra(SharedConstants.EXTRA_ACTIVE, true)
+            putExtra(SharedConstants.EXTRA_PERSISTENT, persistent)
             putExtra(SharedConstants.EXTRA_PACKAGE_NAME, card.packageName)
             putExtra(SharedConstants.EXTRA_SERVICE_NAME, card.serviceClassName)
             putExtra(SharedConstants.EXTRA_CARD_ID, card.id)
@@ -99,9 +135,14 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
         sendToNfcPackages(context, baseIntent)
     }
 
-    private fun sendActiveEnhancedHceBroadcast(context: Context, resolved: ResolvedEnhancedCard) {
+    private fun sendActiveEnhancedHceBroadcast(
+        context: Context,
+        resolved: ResolvedEnhancedCard,
+        persistent: Boolean
+    ) {
         val baseIntent = Intent(SharedConstants.ACTION_SET_ACTIVE_HCE).apply {
             putExtra(SharedConstants.EXTRA_ACTIVE, true)
+            putExtra(SharedConstants.EXTRA_PERSISTENT, persistent)
             putExtra(SharedConstants.EXTRA_PACKAGE_NAME, resolved.service.packageName)
             putExtra(SharedConstants.EXTRA_SERVICE_NAME, resolved.service.serviceClassName)
             putExtra(SharedConstants.EXTRA_CARD_ID, resolved.card.cardId)
@@ -117,9 +158,10 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
         sendToNfcPackages(context, baseIntent)
     }
 
-    private fun sendClearHceBroadcast(context: Context) {
+    private fun sendClearHceBroadcast(context: Context, persistent: Boolean) {
         sendToNfcPackages(context, Intent(SharedConstants.ACTION_SET_ACTIVE_HCE).apply {
             putExtra(SharedConstants.EXTRA_ACTIVE, false)
+            putExtra(SharedConstants.EXTRA_PERSISTENT, persistent)
         })
     }
 

@@ -4,7 +4,7 @@ layout: home
 hero:
   name: MiPay HCE
   text: Inject Android HCE into Xiaomi MiPay
-  tagline: Built on libxposed API 102 and Material 3. Scan installed HCE services, inject them into MiPay's double-press power button picker, and switch NFCC routing and UIDs on the fly.
+  tagline: Built on libxposed API 102 and Material 3. Inject Android HCE services into MiPay's double-press picker, Default Card, and Smart Card Selection with dynamic NFCC routing and UIDs.
   actions:
     - theme: brand
       text: User Guide
@@ -23,10 +23,10 @@ features:
     details: Lets third-party HCE apps provide multiple cards, content:// covers, per-card UIDs and ATS, biometric prompts, and switch callbacks via ContentProvider.
   - title: Custom Covers & UIDs
     details: Pick and crop 1012×638 cover images or Material 3 gradients, and set 4-, 7-, or 10-byte hex UIDs through native NCI control.
-  - title: Dynamic NFCC Routing
-    details: Temporarily switches volatile RAM routing to HOST while a card is selected, then restores eSE routing on deselect, exit, or timeout.
-  - title: Native Fingerprint Gate
-    details: Reuses Xiaomi's native fingerprint prompt for requireDeviceUnlock services and per-service mandatory verification.
-  - title: Unconditional APDU Forwarding
-    details: Forwards all ISO-DEP APDUs while active without requiring a SELECT AID match, supporting smart card systems that skip AID selection.
+  - title: Default Card & Smart Selection
+    details: Use injected cards as MiPay's Default Card or in Smart Card Selection, scheduled time slots, and geofencing, with screen-off and lockscreen tapping plus native swipe or Dynamic Island prompts.
+  - title: Dual-Slot NFCC Routing
+    details: Separates the persistent default slot from the 65s double-press slot, falling back to the default HCE card or restoring eSE routing on deselect, exit, or timeout.
+  - title: Fingerprint Gate & Read-Only Safety
+    details: Reuses Xiaomi's native fingerprint prompt with per-service mandatory checks. Virtual cards stay read-only and never write to MiPay's database, Xiaomi Cloud, or eSE.
 ---

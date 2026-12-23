@@ -4,7 +4,7 @@
 
 要让应用接入 MiPayHCE，按照 [Android 官方 HCE 文档](https://developer.android.com/develop/connectivity/nfc/hce) 开发标准的 `HostApduService` 即可（声明 `HOST_APDU_SERVICE` intent-filter 与 `@xml/apduservice` AID 列表，并在 `processCommandApdu` 中处理 ISO 14443-4 APDU）。
 
-应用不需要引入 MiPayHCE SDK，也不需要自己处理 MiPay 注入或 NFCC 路由切换。选卡页注入、路由劫持与恢复、锁屏指纹门禁以及 APDU 转发都由 MiPayHCE 处理。
+应用不需要引入 MiPayHCE SDK，也不需要自己处理 MiPay 注入或 NFCC 路由切换。选卡页与默认卡注入、路由劫持与恢复、锁屏指纹门禁以及 APDU 转发都由 MiPayHCE 处理。对于你在 `@xml/apduservice` 中声明的静态 AID（以及扩展协议卡片声明的 AID），MiPayHCE 会通过 `CardInfo.getAids()` 暴露给小米智能选卡引擎，方便系统按读卡器特征自动匹配。
 
 ## 随机 UID 限制与固定 UID
 
@@ -23,10 +23,11 @@
 
 按 Android 原生 HCE 规范，读卡器必须先发送标准的 `SELECT AID` 命令，系统才能根据静态声明的 AID 匹配并路由到对应的 `HostApduService`。因此原生 Android HCE 默认无法兼容那些不使用 AID 进行应用选择的智能卡系统。
 
-在 MiPay 中选中目标卡片期间，MiPayHCE 会接管底层的 `HostEmulationManager` 与 NFCC 默认路由，将读卡器发来的所有 ISO-DEP APDU 直接转发给当前选中的 `HostApduService`，不要求读卡器预先发送或命中 `SELECT AID`。
+在 MiPay 中选中目标卡片期间，或者将目标卡片设为默认 HCE 卡期间，MiPayHCE 会接管底层的 `HostEmulationManager` 与 NFCC 默认路由，将读卡器发来的所有 ISO-DEP APDU 直接转发给当前激活的 `HostApduService`，不要求读卡器预先发送或命中 `SELECT AID`。
 
 ## 进阶阅读
 
 - [扩展 HCE 协议（v2）](/dev/enhance-protocol)：动态多卡、`content://` 卡面、单卡 UID / ATS、生物识别与切卡回调。
 - [技术说明与构建](/dev/technical-notes)：硬件安全性、路由与 APDU 转发机制、版本范围配置及本地构建。
+- [Hook 参考](/dev/hook-reference)：`com.miui.tsmclient` 与 `com.android.nfc` Hook 清单、NCI 参数、双槽位状态机和 `xposed/` 目录结构。
 - [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)：接入扩展协议的样板项目。
