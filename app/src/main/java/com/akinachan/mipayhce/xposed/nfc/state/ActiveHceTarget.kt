@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.nfc
+package com.akinachan.mipayhce.xposed.nfc.state
 
 import com.akinachan.mipayhce.data.constants.SharedConstants
 
@@ -10,9 +10,11 @@ data class ActiveHceTarget(
     val aids: List<String>,
     val customUidHex: String?,
     val customAtsHex: String? = null,
-    val activatedAtMs: Long
+    val activatedAtMs: Long,
+    val persistent: Boolean = false
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (persistent) return false
         return nowMs - activatedAtMs > SharedConstants.ACTIVE_TARGET_TTL_MS
     }
 }

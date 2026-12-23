@@ -5,13 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
-import com.akinachan.mipayhce.data.model.NfcHexUtils
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.nfc.forward.HceApduForwarder
+import com.akinachan.mipayhce.xposed.nfc.routing.NfcRoutingController
+import com.akinachan.mipayhce.xposed.nfc.state.ActiveHceTarget
+import com.akinachan.mipayhce.xposed.nfc.state.NfcTargetStateManager
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
@@ -30,77 +32,54 @@ class NfcServiceHook(private val module: XposedModule) {
     private var aidEntryCtor: Constructor<*>? = null
 
     @Volatile
-    private var activeTarget: ActiveHceTarget? = null
-
-    @Volatile
     private var forwarder: HceApduForwarder? = null
 
     @Volatile
     private var sessionIntercepted: Boolean = false
 
+    @Volatile
+    private var lastRfOnSentMs: Long = 0L
+
+    private val bypassDefaultSeSpoof = ThreadLocal<Boolean>()
     private val receiverRegistered = AtomicBoolean(false)
-    private val routingHijacked = AtomicBoolean(false)
     private val routingController = NfcRoutingController(module)
 
-    private val expiryHandler = Handler(Looper.getMainLooper())
-    private val expiryRunnable = Runnable {
-        clearActiveTarget("ttl_expired")
-    }
-
-    private val activeHceReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != SharedConstants.ACTION_SET_ACTIVE_HCE) return
-            val isActive = intent.getBooleanExtra(SharedConstants.EXTRA_ACTIVE, false)
-            if (!isActive) {
-                clearActiveTarget("broadcast_clear")
-                return
-            }
-            val pkg = intent.getStringExtra(SharedConstants.EXTRA_PACKAGE_NAME) ?: return
-            val svc = intent.getStringExtra(SharedConstants.EXTRA_SERVICE_NAME) ?: return
-            val cardId = intent.getStringExtra(SharedConstants.EXTRA_CARD_ID).orEmpty()
-            val cardName = intent.getStringExtra(SharedConstants.EXTRA_CARD_NAME).orEmpty()
-            val aids = intent.getStringArrayListExtra(SharedConstants.EXTRA_AIDS) ?: emptyList()
-            val customUidHex = intent.getStringExtra(SharedConstants.EXTRA_CUSTOM_UID)
-                ?.let(NfcHexUtils::normalizeHex)
-                ?.takeIf(NfcHexUtils::isValidUidHex)
-            val customAtsHex = intent.getStringExtra(SharedConstants.EXTRA_CUSTOM_ATS)
-                ?.let(NfcHexUtils::normalizeHex)
-                ?.takeIf(NfcHexUtils::isValidAtsHex)
-
-            val target = ActiveHceTarget(
-                packageName = pkg,
-                serviceName = svc,
-                cardId = cardId,
-                cardName = cardName,
-                aids = aids,
-                customUidHex = customUidHex,
-                customAtsHex = customAtsHex,
-                activatedAtMs = System.currentTimeMillis()
-            )
-            activeTarget = target
+    private val stateManager: NfcTargetStateManager = NfcTargetStateManager(
+        module = module,
+        onApplyTarget = { target, reason ->
             sessionIntercepted = false
             forwarder?.unbind()
             forwarder = null
 
-            expiryHandler.removeCallbacks(expiryRunnable)
-            expiryHandler.postDelayed(expiryRunnable, SharedConstants.ACTIVE_TARGET_TTL_MS)
-
-            routingHijacked.set(true)
-            module.log(
-                Log.INFO,
-                MiPayHceModule.TAG,
-                "Active HCE target set: $cardName ($pkg/$svc), aids=${aids.size}, uid=${customUidHex ?: "random(default)"}, ats=${customAtsHex ?: "default"}"
-            )
             routingController.reapplyNfccRouting(
                 nfcServiceProvider = { nfcServiceInstance },
-                activeTargetProvider = { activeTarget },
-                reason = "activate:$cardName"
+                activeTargetProvider = { stateManager.currentValidTarget() },
+                reason = reason
             )
 
             try {
                 ensureForwarder(target).prepareBind()
             } catch (t: Throwable) {
                 module.log(Log.WARN, MiPayHceModule.TAG, "Failed to pre-bind HCE service", t)
+            }
+        },
+        onRestoreEse = { reason ->
+            sessionIntercepted = false
+            forwarder?.unbind()
+            forwarder = null
+
+            routingController.reapplyNfccRouting(
+                nfcServiceProvider = { nfcServiceInstance },
+                activeTargetProvider = { stateManager.currentValidTarget() },
+                reason = "restore:$reason"
+            )
+        }
+    )
+
+    private val activeHceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent != null) {
+                stateManager.onBroadcastReceived(intent)
             }
         }
     }
@@ -153,16 +132,41 @@ class NfcServiceHook(private val module: XposedModule) {
                 it.name == "getDefaultSeSetting" && it.parameterTypes.isEmpty()
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    if (currentValidTarget() != null) return@intercept NfcRoutingController.ROUTE_HOST
+                    if (bypassDefaultSeSpoof.get() != true && stateManager.currentValidTarget() != null) {
+                        return@intercept NfcRoutingController.ROUTE_HOST
+                    }
                     chain.proceed()
                 }
+            }
+
+            // External callers (e.g. MiNfcAdapter.getSeRouting() from com.miui.tsmclient) must see
+            // the real system default wallet setting, otherwise DoubleClickActivity prompts to set
+            // Mi Wallet as default.
+            var getSeRoutingHooked = false
+            for (innerClass in nfcServiceClass.declaredClasses) {
+                val getSeRouting = innerClass.declaredMethods.firstOrNull {
+                    it.name == "getSeRouting" && it.parameterTypes.isEmpty()
+                } ?: continue
+                module.hook(getSeRouting).intercept { chain ->
+                    bypassDefaultSeSpoof.set(true)
+                    try {
+                        chain.proceed()
+                    } finally {
+                        bypassDefaultSeSpoof.remove()
+                    }
+                }
+                getSeRoutingHooked = true
+                module.log(Log.INFO, MiPayHceModule.TAG, "Installed getSeRouting() bypass on ${innerClass.simpleName}")
+            }
+            if (!getSeRoutingHooked) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "getSeRouting() not found in NfcService declaredClasses")
             }
 
             nfcServiceClass.declaredMethods.firstOrNull {
                 it.name == "GetDefaultRouteEntry" && it.parameterTypes.isEmpty()
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    if (currentValidTarget() != null) return@intercept NfcRoutingController.HOST_DEFAULT_ROUTE_ENTRY
+                    if (stateManager.currentValidTarget() != null) return@intercept NfcRoutingController.HOST_DEFAULT_ROUTE_ENTRY
                     chain.proceed()
                 }
             }
@@ -171,7 +175,7 @@ class NfcServiceHook(private val module: XposedModule) {
                 it.name == "getConfiguredDefaultRouteEntry" && it.parameterTypes.isEmpty()
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    if (currentValidTarget() != null) return@intercept NfcRoutingController.HOST_DEFAULT_ROUTE_ENTRY
+                    if (stateManager.currentValidTarget() != null) return@intercept NfcRoutingController.HOST_DEFAULT_ROUTE_ENTRY
                     chain.proceed()
                 }
             }
@@ -180,11 +184,29 @@ class NfcServiceHook(private val module: XposedModule) {
                 it.name == "computeAndSetRoutingParameters" && it.parameterTypes.isEmpty()
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    if (currentValidTarget() != null) {
+                    if (stateManager.currentValidTarget() != null) {
                         routingController.applyHostProtocolAndTechRouting(chain.thisObject)
                         return@intercept null
                     }
                     chain.proceed()
+                }
+            }
+
+            nfcServiceClass.declaredMethods.firstOrNull {
+                it.name == "computeDiscoveryParameters" &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+            }?.let { m ->
+                module.hook(m).intercept { chain ->
+                    val result = chain.proceed() ?: return@intercept null
+                    val screenState = (chain.getArg(0) as? Int) ?: 0
+                    if (screenState >= 2 && stateManager.currentValidTarget() != null) {
+                        val readerParams = ReflectUtils.getField(chain.thisObject, "mReaderModeParams")
+                        if (readerParams == null) {
+                            ReflectUtils.setField(result, "mEnableHostRouting", true)
+                        }
+                    }
+                    result
                 }
             }
             module.log(Log.INFO, MiPayHceModule.TAG, "Installed NfcService hooks")
@@ -207,7 +229,7 @@ class NfcServiceHook(private val module: XposedModule) {
             } ?: return
 
             module.hook(configureMethod).intercept { chain ->
-                val target = currentValidTarget() ?: return@intercept chain.proceed()
+                val target = stateManager.currentValidTarget() ?: return@intercept chain.proceed()
                 val manager = chain.thisObject ?: return@intercept chain.proceed()
                 val originalMap = chain.getArg(0) as? HashMap<*, *> ?: return@intercept chain.proceed()
 
@@ -259,10 +281,19 @@ class NfcServiceHook(private val module: XposedModule) {
                 it.name == "onHostEmulationActivated" && it.parameterTypes.isEmpty()
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    val target = currentValidTarget()
+                    val target = stateManager.currentValidTarget()
                     if (target != null) {
                         sessionIntercepted = true
+                        val defaultOnly = stateManager.isDefaultOnlyActive()
+                        module.log(
+                            Log.INFO,
+                            MiPayHceModule.TAG,
+                            "HCE activated -> ${target.cardName} (defaultOnly=$defaultOnly)"
+                        )
                         ensureForwarder(target).prepareBind()
+                        if (defaultOnly) {
+                            triggerTsmRfOnEvent()
+                        }
                     } else {
                         sessionIntercepted = false
                     }
@@ -276,9 +307,10 @@ class NfcServiceHook(private val module: XposedModule) {
                     it.parameterTypes[0] == ByteArray::class.java
             }?.let { m ->
                 module.hook(m).intercept { chain ->
-                    val target = currentValidTarget() ?: return@intercept chain.proceed()
+                    val target = stateManager.currentValidTarget() ?: return@intercept chain.proceed()
                     val apdu = chain.getArg(0) as? ByteArray ?: return@intercept chain.proceed()
                     sessionIntercepted = true
+                    module.log(Log.INFO, MiPayHceModule.TAG, "HCE APDU -> ${target.cardName}, len=${apdu.size}")
                     ensureForwarder(target).forwardApdu(apdu)
                     null
                 }
@@ -289,6 +321,7 @@ class NfcServiceHook(private val module: XposedModule) {
             }?.let { m ->
                 module.hook(m).intercept { chain ->
                     if (sessionIntercepted) {
+                        module.log(Log.INFO, MiPayHceModule.TAG, "HCE deactivated")
                         forwarder?.onDeactivated()
                         sessionIntercepted = false
                     }
@@ -328,31 +361,20 @@ class NfcServiceHook(private val module: XposedModule) {
         }
     }
 
-    private fun currentValidTarget(): ActiveHceTarget? {
-        val t = activeTarget ?: return null
-        if (t.isExpired()) {
-            clearActiveTarget("ttl_expired")
-            return null
-        }
-        return t
-    }
-
-    private fun clearActiveTarget(reason: String) {
-        expiryHandler.removeCallbacks(expiryRunnable)
-        if (activeTarget != null) {
-            module.log(Log.INFO, MiPayHceModule.TAG, "Cleared active HCE target ($reason)")
-        }
-        activeTarget = null
-        sessionIntercepted = false
-        forwarder?.unbind()
-        forwarder = null
-
-        if (routingHijacked.compareAndSet(true, false)) {
-            routingController.reapplyNfccRouting(
-                nfcServiceProvider = { nfcServiceInstance },
-                activeTargetProvider = { activeTarget },
-                reason = "restore:$reason"
-            )
+    private fun triggerTsmRfOnEvent() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRfOnSentMs < RF_ON_DEBOUNCE_MS) return
+        lastRfOnSentMs = now
+        val ctx = nfcContext ?: return
+        try {
+            val rfOnIntent = Intent("com.miui.nfc.action.RF_ON").apply {
+                setPackage(SharedConstants.PKG_TSM_CLIENT)
+                putExtra("event_source", "key_rf_on")
+            }
+            ctx.startService(rfOnIntent)
+            module.log(Log.INFO, MiPayHceModule.TAG, "Triggered TSM RF_ON event for default HCE card")
+        } catch (t: Throwable) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to send RF_ON event to TSM client", t)
         }
     }
 
@@ -374,5 +396,9 @@ class NfcServiceHook(private val module: XposedModule) {
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "NfcService.sendData failed", t)
         }
+    }
+
+    companion object {
+        private const val RF_ON_DEBOUNCE_MS = 2_000L
     }
 }

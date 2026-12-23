@@ -1,10 +1,12 @@
-package com.akinachan.mipayhce.xposed.nfc
+package com.akinachan.mipayhce.xposed.nfc.routing
 
 import android.os.Handler
 import android.util.Log
 import com.akinachan.mipayhce.data.model.NfcHexUtils
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.nfc.NciNativeBridge
+import com.akinachan.mipayhce.xposed.nfc.state.ActiveHceTarget
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.util.concurrent.Executors
@@ -60,7 +62,7 @@ class NfcRoutingController(private val module: XposedModule) {
             module.log(
                 Log.INFO,
                 MiPayHceModule.TAG,
-                "Applied HOST Protocol(ISO-DEP) + Tech(A/B/F) routing (power=0x11, nci=$nciVersion)"
+                "Applied HOST Protocol(ISO-DEP) + Tech(A/B/F) routing (power=0x${POWER_STATE_HOST_ALL.toString(16)}, nci=$nciVersion)"
             )
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to apply HOST protocol/tech routing", t)
@@ -230,7 +232,8 @@ class NfcRoutingController(private val module: XposedModule) {
 
     companion object {
         const val ROUTE_HOST = 0
-        const val POWER_STATE_HOST_ALL = 0x11 // screen-on unlocked (0x01) | screen-on locked (0x10)
+        // 0x01 (screen-on unlocked) | 0x08 (screen-off unlocked) | 0x10 (screen-on locked) | 0x20 (screen-off locked)
+        const val POWER_STATE_HOST_ALL = 0x39
         const val HOST_DEFAULT_ROUTE_ENTRY = (ROUTE_HOST shl 8) or POWER_STATE_HOST_ALL
 
         const val AID_INFO_EXACT = 0x00
