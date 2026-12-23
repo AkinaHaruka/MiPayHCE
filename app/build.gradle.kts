@@ -13,8 +13,8 @@ android {
         applicationId = "com.akinachan.mipayhce"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "2.2.0"
+        versionCode = 8
+        versionName = "2.2.1"
 
         buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
         buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
