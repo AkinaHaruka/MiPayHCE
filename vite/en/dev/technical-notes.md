@@ -24,8 +24,8 @@ Prerequisites:
 The supported Extend protocol version range is configured in `app/build.gradle.kts`:
 
 ```kotlin
-buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "1")
-buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "1")
+buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
+buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
 ```
 
 Clone and build the debug APK:

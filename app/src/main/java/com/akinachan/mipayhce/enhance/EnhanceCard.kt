@@ -2,7 +2,7 @@ package com.akinachan.mipayhce.enhance
 
 import android.os.Bundle
 import com.akinachan.mipayhce.data.constants.SharedConstants
-import com.akinachan.mipayhce.data.model.UidProfile
+import com.akinachan.mipayhce.data.model.NfcHexUtils
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,6 +10,7 @@ data class EnhanceCard(
     val cardId: String,
     val cardName: String = "",
     val cardUid: String? = null,
+    val cardAts: String? = null,
     val coverUri: String? = null,
     val authRequirement: Int = EnhanceProtocol.AUTH_NONE,
     val accentColor: Int? = null
@@ -19,11 +20,19 @@ data class EnhanceCard(
 
     val normalizedUidHex: String?
         get() = cardUid
-            ?.let { UidProfile.normalizeHex(it) }
-            ?.takeIf { UidProfile.isValidHex(it) }
+            ?.let(NfcHexUtils::normalizeHex)
+            ?.takeIf(NfcHexUtils::isValidUidHex)
 
     val formattedUidHex: String?
-        get() = normalizedUidHex?.chunked(2)?.joinToString(" ")
+        get() = normalizedUidHex?.let(NfcHexUtils::formatHex)
+
+    val normalizedAtsHex: String?
+        get() = cardAts
+            ?.let(NfcHexUtils::normalizeHex)
+            ?.takeIf(NfcHexUtils::isValidAtsHex)
+
+    val formattedAtsHex: String?
+        get() = normalizedAtsHex?.let(NfcHexUtils::formatHex)
 
     val requiresBiometric: Boolean
         get() = authRequirement == EnhanceProtocol.AUTH_BIOMETRIC
@@ -34,6 +43,8 @@ data class EnhanceCard(
                 ?.takeIf { it.isNotEmpty() } ?: return null
             val cardName = bundle.getString(EnhanceProtocol.KEY_CARD_NAME)?.trim().orEmpty()
             val cardUid = bundle.getString(EnhanceProtocol.KEY_CARD_UID)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            val cardAts = bundle.getString(EnhanceProtocol.KEY_CARD_ATS)?.trim()
                 ?.takeIf { it.isNotEmpty() }
             val coverUri = bundle.getString(EnhanceProtocol.KEY_COVER_URI)?.trim()
                 ?.takeIf { it.isNotEmpty() }
@@ -50,6 +61,7 @@ data class EnhanceCard(
                 cardId = cardId,
                 cardName = cardName,
                 cardUid = cardUid,
+                cardAts = cardAts,
                 coverUri = coverUri,
                 authRequirement = authRequirement,
                 accentColor = accentColor

@@ -1,5 +1,6 @@
 package com.akinachan.mipayhce.xposed.common
 
+import com.akinachan.mipayhce.data.model.NfcHexUtils
 import org.json.JSONArray
 
 object ReflectUtils {
@@ -36,18 +37,7 @@ object ReflectUtils {
         return false
     }
 
-    fun parseHexBytes(hex: String?): ByteArray? {
-        if (hex.isNullOrEmpty() || (hex.length != 8 && hex.length != 14 && hex.length != 20)) {
-            return null
-        }
-        return try {
-            ByteArray(hex.length / 2) { i ->
-                hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    fun parseHexBytes(hex: String?): ByteArray? = NfcHexUtils.parseHexBytes(hex)
 
     fun parseStringSetJson(json: String?): Set<String> {
         if (json.isNullOrBlank()) return emptySet()

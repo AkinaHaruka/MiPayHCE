@@ -103,6 +103,7 @@
     <string name="enhanced_no_cards">该服务暂未返回可添加卡片</string>
     <string name="enhanced_uid_random">随机 UID</string>
     <string name="enhanced_uid_fixed">UID: %1$s</string>
+    <string name="enhanced_ats_custom">ATS: %1$s</string>
     <string name="badge_biometric_required">需生物识别</string>
     <string name="action_refresh_cards">刷新卡片</string>
     <string name="action_remove_enhanced_service">移除扩展服务</string>

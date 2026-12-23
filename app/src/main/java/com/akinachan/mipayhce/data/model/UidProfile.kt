@@ -11,7 +11,7 @@ data class UidProfile(
         get() = uidHex.length / 2
 
     fun formattedHex(): String {
-        return uidHex.chunked(2).joinToString(" ")
+        return NfcHexUtils.formatHex(uidHex)
     }
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -21,20 +21,15 @@ data class UidProfile(
     }
 
     companion object {
-        fun normalizeHex(raw: String): String {
-            return raw.replace(Regex("[^0-9A-Fa-f]"), "").uppercase()
-        }
+        fun normalizeHex(raw: String): String = NfcHexUtils.normalizeHex(raw)
 
-        fun isValidHex(hex: String): Boolean {
-            return (hex.length == 8 || hex.length == 14 || hex.length == 20) &&
-                hex.all { it in '0'..'9' || it in 'A'..'F' }
-        }
+        fun isValidHex(hex: String): Boolean = NfcHexUtils.isValidUidHex(hex)
 
         fun fromJsonObject(obj: JSONObject): UidProfile? {
             val id = obj.optString("id", "").takeIf { it.isNotEmpty() } ?: return null
             val hex = normalizeHex(obj.optString("uidHex", ""))
             if (!isValidHex(hex)) return null
-            val name = obj.optString("name", "").ifBlank { hex.chunked(2).joinToString(" ") }
+            val name = obj.optString("name", "").ifBlank { NfcHexUtils.formatHex(hex) }
             return UidProfile(id = id, name = name, uidHex = hex)
         }
     }

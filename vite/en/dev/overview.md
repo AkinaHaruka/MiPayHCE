@@ -13,7 +13,7 @@ Per Android HCE rules, the OS generates a random 4-byte UID on every NFC session
 MiPayHCE works around this with 4-, 7-, or 10-byte fixed UID overrides via native NCI (`LA_NFCID1`):
 
 - In standard mode, users can create and switch fixed UID profiles per card on the Cards tab in the MiPayHCE app. Leaving it unset resets to Android's random UID.
-- In extended mode, apps implementing the [Enhance Protocol (v1)](/en/dev/enhance-protocol) can pass `card_uid` per card in `get_cards`. Omitting it, passing `null` or an empty string, or providing an invalid value resets to a random UID.
+- In extended mode, apps using the [Enhance Protocol (v2)](/en/dev/enhance-protocol) can set `card_uid` and `card_ats` (starting at `T0`, without `TL`) per card in `get_cards`. Blank or invalid values fall back to Android defaults. To override only historical bytes (matching Android's `IsoDep.getHistoricalBytes()`), use the fixed 4-byte `00 00 00 00` prefix; shorter `00` prefixes are rejected. Passing a full ATS (`T0 != 0`) writes both the header parameters and historical bytes.
 
 ::: warning Scope note
 Fixed UID only configures the ISO 14443-3A anti-collision UID; it does not emulate MIFARE Classic sectors.
@@ -27,6 +27,6 @@ While an injected card is selected in MiPay, MiPayHCE hooks `HostEmulationManage
 
 ## Next steps
 
-- [Enhance Protocol (v1)](/en/dev/enhance-protocol): dynamic multi-card discovery, `content://` covers, per-card UIDs, biometrics, and switch callbacks.
+- [Enhance Protocol (v2)](/en/dev/enhance-protocol): dynamic multi-card discovery, `content://` covers, per-card UIDs / ATS, biometrics, and switch callbacks.
 - [Technical notes and building](/en/dev/technical-notes): hardware safety, routing and forwarding internals, protocol version config, and building from source.
 - [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator): sample project implementing the extended protocol.

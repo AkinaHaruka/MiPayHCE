@@ -9,6 +9,7 @@ data class ActiveHceTarget(
     val cardName: String,
     val aids: List<String>,
     val customUidHex: String?,
+    val customAtsHex: String? = null,
     val activatedAtMs: Long
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {

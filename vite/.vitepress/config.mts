@@ -36,7 +36,7 @@ export default defineConfig({
             text: '开发者手册',
             items: [
               { text: '总则', link: '/dev/overview' },
-              { text: '扩展协议 (v1)', link: '/dev/enhance-protocol' },
+              { text: '扩展协议 (v2)', link: '/dev/enhance-protocol' },
               { text: '技术说明与构建', link: '/dev/technical-notes' }
             ]
           }
@@ -75,7 +75,7 @@ export default defineConfig({
             text: 'Developer Guide',
             items: [
               { text: 'Overview', link: '/en/dev/overview' },
-              { text: 'Enhance Protocol (v1)', link: '/en/dev/enhance-protocol' },
+              { text: 'Enhance Protocol (v2)', link: '/en/dev/enhance-protocol' },
               { text: 'Technical Notes & Building', link: '/en/dev/technical-notes' }
             ]
           }

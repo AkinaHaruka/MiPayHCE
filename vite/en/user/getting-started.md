@@ -28,7 +28,7 @@ For any standard `HostApduService`:
 
 ### Extended mode
 
-Services labeled `Extended · v1` offer both Add (Standard) and Add (Extended):
+Services labeled `Extended · v2` offer both Add (Standard) and Add (Extended):
 
 - Extended services appear under Extended HCE Services on the Cards tab with dynamic card previews, manual refresh, enable/disable toggle, and removal.
 - Incompatible or unreachable services show a red `Unsupported` badge and disable Add (Extended).

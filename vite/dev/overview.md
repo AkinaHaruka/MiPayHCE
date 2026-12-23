@@ -13,7 +13,7 @@
 为此，MiPayHCE 在底层通过 NCI `LA_NFCID1` 提供了 4 / 7 / 10 字节固定 UID 覆盖能力：
 
 - 标准模式下，用户可以在 MiPayHCE App 的「已添加卡面」页面为卡片手动添加和切换固定 UID 配置；未配置或切回默认时，显式重置为 Android 随机 UID。
-- 扩展模式下，第三方应用接入[扩展 HCE 协议（v1）](/dev/enhance-protocol)后，可以在 `get_cards` 返回的卡对象中携带 `card_uid` 字段按卡下发固定 UID；留空、`null` 或格式非法时同样重置为随机 UID。
+- 扩展模式下，第三方应用接入[扩展 HCE 协议（v2）](/dev/enhance-protocol)后，可以在 `get_cards` 返回的卡对象中携带 `card_uid` 设置单卡固定 UID，并用 `card_ats`（从 `T0` 开始，不含 `TL`）自定义 ISO 14443-4 ATS。留空或非法时回退默认；只替换历史字节时（适配 Android `IsoDep.getHistoricalBytes()`）必须用定长 4 字节 `00 00 00 00` 占位开头，不接受更短的 `00` 前缀；传入完整 ATS（`T0 != 0`）则按全文写入。
 
 ::: warning 能力边界
 固定 UID 仅作用于 ISO 14443-3A 抗冲突 UID，不包含 MIFARE Classic 扇区模拟能力。
@@ -27,6 +27,6 @@
 
 ## 进阶阅读
 
-- [扩展 HCE 协议（v1）](/dev/enhance-protocol)：动态多卡、`content://` 卡面、单卡 UID、生物识别与切卡回调。
+- [扩展 HCE 协议（v2）](/dev/enhance-protocol)：动态多卡、`content://` 卡面、单卡 UID / ATS、生物识别与切卡回调。
 - [技术说明与构建](/dev/technical-notes)：硬件安全性、路由与 APDU 转发机制、版本范围配置及本地构建。
 - [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)：接入扩展协议的样板项目。

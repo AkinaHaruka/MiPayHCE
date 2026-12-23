@@ -1,6 +1,6 @@
-# Enhance Protocol (v1)
+# Enhance Protocol (v2)
 
-A third-party `HostApduService` app adds extended mode by exporting a `ContentProvider`. MiPayHCE handles APDU routing, UID switching, and APDU forwarding, so the service's own APDU code stays as it is.
+A third-party `HostApduService` app adds extended mode by exporting a `ContentProvider`. MiPayHCE handles APDU routing, UID / ATS switching, and APDU forwarding, so the service's own APDU code stays as it is.
 
 For a runnable sample project, see [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator).
 
@@ -10,6 +10,7 @@ Standard HCE services can only be added one at a time as a single static card. W
 
 - One `HostApduService` can return multiple cards dynamically inside MiPay.
 - Each card can set its own 4-, 7-, or 10-byte fixed UID; switching cards applies it, and leaving it blank resets to Android's random UID.
+- Each card can set a custom ISO 14443-4 ATS (`card_ats`, starting at `T0` without `TL`). Leaving it blank or passing an invalid value restores Android's default ATS. Passing a full ATS (`T0 != 0`) writes the header parameters and historical bytes. When you only have historical bytes (such as from Android's `IsoDep.getHistoricalBytes()`), prefix them with the fixed 4-byte zero header `00 00 00 00` to keep Android's default header and override only the historical bytes.
 - `on_card_selected` (and optional `on_card_deselected`) report the active `card_id` so `processCommandApdu` can pick the right card logic.
 - Cards can serve `content://` cover images (with a gradient fallback) and ask for MiPay's native fingerprint prompt per card.
 - Changes made to your card list show up the next time MiPay opens (`1500 ms` debounce; previous cards stay cached on failure).
@@ -50,7 +51,7 @@ Add `com.akinachan.mipayhce.enhance_host_apdu_service` next to `host_apdu_servic
 | Item | Value |
 | :--- | :--- |
 | Meta-data name | `com.akinachan.mipayhce.enhance_host_apdu_service` |
-| Supported range | `MIN_SUPPORTED_VERSION = 1`, `MAX_SUPPORTED_VERSION = 1` |
+| Supported range | `MIN_SUPPORTED_VERSION = 2`, `MAX_SUPPORTED_VERSION = 2` |
 | Timeout / Debounce | `1500 ms` / `1500 ms` |
 | Recommended cover size | `1012 × 638` px (`~1.586:1`) |
 
@@ -60,7 +61,7 @@ MiPayHCE calls `contentResolver.call(Uri.parse("content://<authority>"), method,
 
 | `method` | Required | `arg` | `extras` Bundle | Return `Bundle` | Description |
 | :--- | :---: | :--- | :--- | :--- | :--- |
-| `get_protocol_version` | Yes | `null` | `service_name` (`String`) | `protocol_version` (`Int`) | Returns supported protocol version (`1`). |
+| `get_protocol_version` | Yes | `null` | `service_name` (`String`) | `protocol_version` (`Int`) | Returns supported protocol version (`2`). |
 | `get_cards` | Yes | `null` | `service_name` (`String`) | `cards` (`ArrayList<Bundle>`) | Returns virtual cards to inject into MiPay. |
 | `on_card_selected` | Yes | `card_id` | `card_id`, `service_name`, `timestamp` | Optional | Notifies the service when a card is selected. |
 | `on_card_deselected` | No | `card_id` | `card_id`, `service_name`, `timestamp` | Optional | Optional callback on deselect or picker close. |
@@ -72,6 +73,7 @@ MiPayHCE calls `contentResolver.call(Uri.parse("content://<authority>"), method,
 | `card_id` | `String` | Yes | Unique card ID within the service (blank ignored; duplicates keep first). |
 | `card_name` | `String` | No | Display name; falls back to `card_id` if blank. |
 | `card_uid` | `String?` | No | 4-, 7-, or 10-byte hex UID (separators stripped). Empty or invalid resets to random UID. |
+| `card_ats` | `String?` | No | ISO 14443-4 ATS hex string starting at `T0` (without `TL`, separators stripped). Blank, invalid, or all-zero values restore Android's default ATS. To override only historical bytes (`T0 == 0x00`), you must use the fixed 4-byte zero header `00 00 00 00` followed by 1 to 15 non-zero historical bytes (5 to 19 bytes total). Shorter `00` prefixes (`00 <hist>`, `00 00 <hist>`, `00 00 00 <hist>`) are rejected and fall back to the default ATS so they cannot be confused with historical bytes that start with `00`. A full ATS (`T0 != 0`, 1 to 19 bytes total, `T0` bit7 = `0`, 0 to 15 historical bytes) writes `TB(1)` (`0x58`), `TC(1)` (`0x5C`), and `LA_HIST_BY` (`0x59`); `T0` and `TA(1)` come from the NFCC hardware. |
 | `cover_uri` | `String?` | No | `content://` image URI readable by `com.akinachan.mipayhce` and `com.miui.tsmclient`. |
 | `auth_requirement` | `Int` | No | `0` = none (default), `1` = biometric required (MiPay native fingerprint). |
 | `accent_color` | `Int` | No | Optional ARGB color int for the gradient fallback cover. |
@@ -134,6 +136,11 @@ class MyEnhanceProvider : ContentProvider() {
                         putString(KEY_CARD_ID, "campus_01")
                         putString(KEY_CARD_NAME, "Campus Card")
                         putString(KEY_CARD_UID, "04 A1 B2 C3")
+                        // Full ATS mode (non-zero T0, excluding TL): customizes TB(1)/TC(1) and historical bytes
+                        putString(KEY_CARD_ATS, "78 80 90 02 20 90 00 00 00 00 00 04 A1 B2 C3")
+                        // To override only historical bytes (e.g., from Android IsoDep.getHistoricalBytes()),
+                        // the fixed 4-byte 00 placeholder header is required:
+                        // putString(KEY_CARD_ATS, "00 00 00 00 20 90 00 00 00 00 00 04 A1 B2 C3")
                         putString(KEY_COVER_URI, "content://$AUTHORITY/covers/campus_01.jpg")
                         putInt(KEY_AUTH_REQUIREMENT, AUTH_NONE)
                         putInt(KEY_ACCENT_COLOR, Color.parseColor("#1A73E8"))
@@ -141,7 +148,7 @@ class MyEnhanceProvider : ContentProvider() {
                     Bundle().apply {
                         putString(KEY_CARD_ID, "badge_02")
                         putString(KEY_CARD_NAME, "Office Badge")
-                        // Omit KEY_CARD_UID to use Android random UID
+                        // Omit KEY_CARD_UID / KEY_CARD_ATS to use Android random UID and default ATS
                         putInt(KEY_AUTH_REQUIREMENT, AUTH_BIOMETRIC)
                         putInt(KEY_ACCENT_COLOR, Color.parseColor("#006A6A"))
                     }
@@ -193,7 +200,7 @@ class MyEnhanceProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY = "com.example.app.mipayhce.enhance"
-        const val PROTOCOL_VERSION = 1
+        const val PROTOCOL_VERSION = 2
 
         const val METHOD_GET_PROTOCOL_VERSION = "get_protocol_version"
         const val METHOD_GET_CARDS = "get_cards"
@@ -208,6 +215,7 @@ class MyEnhanceProvider : ContentProvider() {
         const val KEY_CARD_ID = "card_id"
         const val KEY_CARD_NAME = "card_name"
         const val KEY_CARD_UID = "card_uid"
+        const val KEY_CARD_ATS = "card_ats"
         const val KEY_COVER_URI = "cover_uri"
         const val KEY_AUTH_REQUIREMENT = "auth_requirement"
         const val KEY_ACCENT_COLOR = "accent_color"
@@ -255,4 +263,4 @@ class MyHceService : HostApduService() {
 - Do not add an `android:readPermission` that blocks `com.miui.tsmclient` or `com.akinachan.mipayhce`.
 - Sanitize filenames in `openFile()` (for example `File(name).name`) to avoid path traversal.
 - Callbacks run sequentially on one background thread: `on_card_deselected` before `on_card_selected`. Multi-process apps should store the active card ID in persistent storage or IPC rather than an in-memory singleton.
-- Versions outside `MIN..MAX` (`1..1`) or failed calls show a red `Unsupported` badge in the scanner and disable Add (Extended).
+- Versions outside `MIN..MAX` (`2..2`) or failed calls show a red `Unsupported` badge in the scanner and disable Add (Extended).

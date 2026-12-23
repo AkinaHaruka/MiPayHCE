@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
+import com.akinachan.mipayhce.data.model.NfcHexUtils
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import io.github.libxposed.api.XposedModule
@@ -60,9 +61,11 @@ class NfcServiceHook(private val module: XposedModule) {
             val cardName = intent.getStringExtra(SharedConstants.EXTRA_CARD_NAME).orEmpty()
             val aids = intent.getStringArrayListExtra(SharedConstants.EXTRA_AIDS) ?: emptyList()
             val customUidHex = intent.getStringExtra(SharedConstants.EXTRA_CUSTOM_UID)
-                ?.replace(Regex("[^0-9A-Fa-f]"), "")
-                ?.uppercase()
-                ?.takeIf { it.length == 8 || it.length == 14 || it.length == 20 }
+                ?.let(NfcHexUtils::normalizeHex)
+                ?.takeIf(NfcHexUtils::isValidUidHex)
+            val customAtsHex = intent.getStringExtra(SharedConstants.EXTRA_CUSTOM_ATS)
+                ?.let(NfcHexUtils::normalizeHex)
+                ?.takeIf(NfcHexUtils::isValidAtsHex)
 
             val target = ActiveHceTarget(
                 packageName = pkg,
@@ -71,6 +74,7 @@ class NfcServiceHook(private val module: XposedModule) {
                 cardName = cardName,
                 aids = aids,
                 customUidHex = customUidHex,
+                customAtsHex = customAtsHex,
                 activatedAtMs = System.currentTimeMillis()
             )
             activeTarget = target
@@ -85,7 +89,7 @@ class NfcServiceHook(private val module: XposedModule) {
             module.log(
                 Log.INFO,
                 MiPayHceModule.TAG,
-                "Active HCE target set: $cardName ($pkg/$svc), aids=${aids.size}, uid=${customUidHex ?: "random(default)"}"
+                "Active HCE target set: $cardName ($pkg/$svc), aids=${aids.size}, uid=${customUidHex ?: "random(default)"}, ats=${customAtsHex ?: "default"}"
             )
             routingController.reapplyNfccRouting(
                 nfcServiceProvider = { nfcServiceInstance },

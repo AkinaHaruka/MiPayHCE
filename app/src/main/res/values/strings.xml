@@ -103,6 +103,7 @@
     <string name="enhanced_no_cards">No cards returned by service yet</string>
     <string name="enhanced_uid_random">Random UID</string>
     <string name="enhanced_uid_fixed">UID: %1$s</string>
+    <string name="enhanced_ats_custom">ATS: %1$s</string>
     <string name="badge_biometric_required">Biometric required</string>
     <string name="action_refresh_cards">Refresh cards</string>
     <string name="action_remove_enhanced_service">Remove extended service</string>

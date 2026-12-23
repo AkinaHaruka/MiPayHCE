@@ -110,6 +110,9 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
             resolved.card.normalizedUidHex?.let { uidHex ->
                 putExtra(SharedConstants.EXTRA_CUSTOM_UID, uidHex)
             }
+            resolved.card.normalizedAtsHex?.let { atsHex ->
+                putExtra(SharedConstants.EXTRA_CUSTOM_ATS, atsHex)
+            }
         }
         sendToNfcPackages(context, baseIntent)
     }

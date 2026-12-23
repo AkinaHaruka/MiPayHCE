@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <string.h>
 
+#include "nci/nci_params.h"
 #include "nci/nci_symbol_resolver.h"
 
 #define LOG_TAG "MiPayHCE-NCI"
@@ -10,8 +11,6 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace mipayhce::nci {
-
-static constexpr uint8_t NFC_PMID_LA_NFCID1 = 0x33;
 
 int set_listen_a_uid(const uint8_t* uid, size_t length) {
     if (length != 0 && length != 4 && length != 7 && length != 10) {

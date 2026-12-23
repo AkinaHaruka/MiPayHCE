@@ -4,6 +4,7 @@ project(mipayhce_nci LANGUAGES C CXX)
 add_library(mipayhce_nci SHARED
     nci/nci_symbol_resolver.cpp
     nci/nci_uid_controller.cpp
+    nci/nci_ats_controller.cpp
     jni/nci_jni_bridge.cpp
 )
 

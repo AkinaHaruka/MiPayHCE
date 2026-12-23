@@ -24,8 +24,8 @@
 模块支持的 Extend 扩展协议版本范围配置在 `app/build.gradle.kts` 中：
 
 ```kotlin
-buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "1")
-buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "1")
+buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
+buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
 ```
 
 克隆仓库并编译 Debug APK：

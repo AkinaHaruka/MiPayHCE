@@ -2,6 +2,7 @@ package com.akinachan.mipayhce.xposed.nfc
 
 import android.os.Handler
 import android.util.Log
+import com.akinachan.mipayhce.data.model.NfcHexUtils
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import io.github.libxposed.api.XposedModule
@@ -28,6 +29,7 @@ class NfcRoutingController(private val module: XposedModule) {
 
     private val routingLock = Any()
     private val uidModified = AtomicBoolean(false)
+    private val atsModified = AtomicBoolean(false)
     private val routingExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "MiPayHCE-Routing").apply { isDaemon = true }
     }
@@ -91,13 +93,29 @@ class NfcRoutingController(private val module: XposedModule) {
                     val deviceHost = ReflectUtils.getField(instance, "mDeviceHost")
                     val target = activeTargetProvider()
                     val isActivate = reason.startsWith("activate:")
-                    val desiredUidBytes = if (isActivate) ReflectUtils.parseHexBytes(target?.customUidHex) else null
+                    val desiredUidBytes = if (isActivate) {
+                        target?.customUidHex
+                            ?.takeIf(NfcHexUtils::isValidUidHex)
+                            ?.let(NfcHexUtils::parseHexBytes)
+                    } else {
+                        null
+                    }
+                    val desiredAtsBytes = if (isActivate) {
+                        target?.customAtsHex
+                            ?.takeIf(NfcHexUtils::isValidAtsHex)
+                            ?.let(NfcHexUtils::parseHexBytes)
+                    } else {
+                        null
+                    }
 
                     // Per Android/NCI spec:
                     // - On activate with custom UID -> set LA_NFCID1 to custom bytes
                     // - On activate with default UID -> explicitly reset LA_NFCID1 (len=0) to random UID
                     // - On restore -> reset LA_NFCID1 (len=0) if modified
                     val shouldUpdateUid = isActivate || uidModified.compareAndSet(true, false)
+                    // - On activate with custom ATS -> set LA_HIST_BY / LI_A_RATS_TB1 / LI_A_RATS_TC1
+                    // - On activate without custom ATS or on restore -> reset only if previously modified
+                    val shouldUpdateAts = (isActivate && desiredAtsBytes != null) || atsModified.compareAndSet(true, false)
 
                     if (deviceHost != null) {
                         val clearEntry = deviceHost.javaClass.methods.firstOrNull { m ->
@@ -140,22 +158,38 @@ class NfcRoutingController(private val module: XposedModule) {
                     }
                     commitRoutingMethod?.invoke(instance)
 
-                    // Apply LA_NFCID1 after routing commits so routing/recovery cannot clobber it.
-                    if (shouldUpdateUid) {
+                    // Apply LA_NFCID1 and ATS parameters after routing commits so routing/recovery cannot clobber them.
+                    if (shouldUpdateUid || shouldUpdateAts) {
                         val discoveryPaused = setDiscoveryEnabled(instance, deviceHost, false)
-                        val rc = if (desiredUidBytes != null) {
-                            uidModified.set(true)
-                            NciNativeBridge.setUid(desiredUidBytes)
-                        } else {
-                            if (isActivate) uidModified.set(true)
-                            NciNativeBridge.setUid(null)
+                        if (shouldUpdateUid) {
+                            val rc = if (desiredUidBytes != null) {
+                                uidModified.set(true)
+                                NciNativeBridge.setUid(desiredUidBytes)
+                            } else {
+                                if (isActivate) uidModified.set(true)
+                                NciNativeBridge.setUid(null)
+                            }
+                            val label = if (desiredUidBytes != null) "custom=${target?.customUidHex}" else "random(default)"
+                            module.log(
+                                Log.INFO,
+                                MiPayHceModule.TAG,
+                                "NCI LA_NFCID1 $label -> rc=$rc (paused=$discoveryPaused)"
+                            )
                         }
-                        val label = if (desiredUidBytes != null) "custom=${target?.customUidHex}" else "random(default)"
-                        module.log(
-                            Log.INFO,
-                            MiPayHceModule.TAG,
-                            "NCI LA_NFCID1 $label -> rc=$rc (paused=$discoveryPaused)"
-                        )
+                        if (shouldUpdateAts) {
+                            val atsRc = if (desiredAtsBytes != null) {
+                                atsModified.set(true)
+                                NciNativeBridge.setAts(desiredAtsBytes)
+                            } else {
+                                NciNativeBridge.setAts(null)
+                            }
+                            val atsLabel = if (desiredAtsBytes != null) "custom=${target?.customAtsHex}" else "default"
+                            module.log(
+                                Log.INFO,
+                                MiPayHceModule.TAG,
+                                "NCI ATS $atsLabel -> rc=$atsRc (paused=$discoveryPaused)"
+                            )
+                        }
                         try {
                             Thread.sleep(30L)
                         } catch (_: InterruptedException) {

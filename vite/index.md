@@ -19,8 +19,8 @@ hero:
 features:
   - title: HCE 服务扫描
     details: 扫描设备里全部 HostApduService，解析 description、category、requireDeviceUnlock 和 AID 列表，置顶扩展服务并支持实时搜索。
-  - title: 扩展 HCE 平台协议 (v1)
-    details: 第三方 HCE 应用通过 ContentProvider 在运行时提供多张卡片、content:// 卡面图、单卡 UID、生物识别要求和切卡回调。
+  - title: 扩展 HCE 平台协议 (v2)
+    details: 第三方 HCE 应用通过 ContentProvider 在运行时提供多张卡片、content:// 卡面图、单卡 UID / ATS、生物识别要求和切卡回调。
   - title: 自定义卡面与 UID
     details: 可从相册裁剪 1012×638 卡面或选择渐变主题色，并通过底层 NCI 控制配置 4 / 7 / 10 字节十六进制 UID。
   - title: NFCC 硬件路由接管

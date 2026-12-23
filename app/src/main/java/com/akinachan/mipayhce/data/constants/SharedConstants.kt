@@ -23,6 +23,7 @@ object SharedConstants {
     const val EXTRA_CARD_NAME = "card_name"
     const val EXTRA_AIDS = "aids"
     const val EXTRA_CUSTOM_UID = "custom_uid"
+    const val EXTRA_CUSTOM_ATS = "custom_ats"
 
     const val PKG_TSM_CLIENT = "com.miui.tsmclient"
     const val PKG_ANDROID_NFC = "com.android.nfc"

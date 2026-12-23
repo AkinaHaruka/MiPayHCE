@@ -22,6 +22,7 @@ object EnhanceProtocol {
     const val KEY_CARD_ID = "card_id"
     const val KEY_CARD_NAME = "card_name"
     const val KEY_CARD_UID = "card_uid"
+    const val KEY_CARD_ATS = "card_ats"
     const val KEY_COVER_URI = "cover_uri"
     const val KEY_AUTH_REQUIREMENT = "auth_requirement"
     const val KEY_ACCENT_COLOR = "accent_color"
