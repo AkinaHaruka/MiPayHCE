@@ -7,13 +7,15 @@ import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.tsm.store.TsmOrphanCardCleaner
 import com.akinachan.mipayhce.xposed.tsm.store.TsmSyntheticCardFactory
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Constructor
 
 internal class TsmCardManagerHook(
     private val module: XposedModule,
-    private val cardStore: TsmCardStore
+    private val cardStore: TsmCardStore,
+    private val orphanCleaner: TsmOrphanCardCleaner
 ) {
     private var baseResponseCtor: Constructor<*>? = null
 
@@ -66,6 +68,7 @@ internal class TsmCardManagerHook(
                 cardStore.reloadCards()
                 cardStore.reloadEnhancedServices()
                 cardStore.refreshEnhancedCards(ctx)
+                orphanCleaner.attachContext(ctx, classLoader, triggerReconcile = ctx != null)
 
                 val enabled = cardStore.getEnabledCards()
                 val enhancedCards = cardStore.getCachedEnhancedCards()

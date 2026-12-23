@@ -16,7 +16,8 @@ import io.github.libxposed.api.XposedModule
 
 internal class TsmCardStore(
     private val module: XposedModule,
-    private val onCoverCacheInvalidated: () -> Unit
+    private val onCoverCacheInvalidated: () -> Unit,
+    private val onCardsChanged: () -> Unit = {}
 ) {
     @Volatile
     private var cachedCards: List<InjectedHceCard> = emptyList()
@@ -26,6 +27,8 @@ internal class TsmCardStore(
 
     @Volatile
     private var cachedEnhancedCards: List<ResolvedEnhancedCard> = emptyList()
+
+    private val confirmedEnhancedServices: MutableSet<String> = HashSet()
 
     @Volatile
     private var requireFpWhenLocked: Boolean = true
@@ -43,12 +46,14 @@ internal class TsmCardStore(
             SharedConstants.KEY_CARDS_JSON -> {
                 reloadCards()
                 onCoverCacheInvalidated()
+                onCardsChanged()
             }
 
             SharedConstants.KEY_ENHANCED_SERVICES_JSON -> {
                 reloadEnhancedServices()
                 onCoverCacheInvalidated()
                 lastEnhancedRefreshMs = 0L
+                onCardsChanged()
             }
 
             SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED,
@@ -86,6 +91,9 @@ internal class TsmCardStore(
             cachedEnhancedServices = EnhancedHceServiceConfig.listFromJson(json)
             val enabledKeys = getEnabledEnhancedServices().map { it.serviceKey }.toSet()
             cachedEnhancedCards = cachedEnhancedCards.filter { it.service.serviceKey in enabledKeys }
+            synchronized(confirmedEnhancedServices) {
+                confirmedEnhancedServices.retainAll(enabledKeys)
+            }
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to reload enhanced services", t)
         }
@@ -102,18 +110,29 @@ internal class TsmCardStore(
         }
     }
 
+    fun getAllCards(): List<InjectedHceCard> = cachedCards
+
     fun getEnabledCards(): List<InjectedHceCard> = cachedCards.filter { it.enabled }
+
+    fun getAllEnhancedServices(): List<EnhancedHceServiceConfig> = cachedEnhancedServices
 
     fun getEnabledEnhancedServices(): List<EnhancedHceServiceConfig> =
         cachedEnhancedServices.filter { it.enabled }
 
     fun getCachedEnhancedCards(): List<ResolvedEnhancedCard> = cachedEnhancedCards
 
+    fun getConfirmedEnhancedServiceKeys(): Set<String> = synchronized(confirmedEnhancedServices) {
+        HashSet(confirmedEnhancedServices)
+    }
+
     fun refreshEnhancedCards(context: Context?, force: Boolean = false) {
         if (context == null) return
         val enabledServices = getEnabledEnhancedServices()
         if (enabledServices.isEmpty()) {
             cachedEnhancedCards = emptyList()
+            synchronized(confirmedEnhancedServices) {
+                confirmedEnhancedServices.clear()
+            }
             lastEnhancedRefreshMs = 0L
             return
         }
@@ -146,6 +165,9 @@ internal class TsmCardStore(
                 serviceName = svc.serviceClassName
             )
             if (cards != null) {
+                synchronized(confirmedEnhancedServices) {
+                    confirmedEnhancedServices.add(svc.serviceKey)
+                }
                 for (card in cards) {
                     resolved.add(ResolvedEnhancedCard(svc, card))
                 }
@@ -158,7 +180,12 @@ internal class TsmCardStore(
                 previousByService[svc.serviceKey]?.let { resolved.addAll(it) }
             }
         }
+        val prevAids = cachedEnhancedCards.map { it.syntheticAid }.toSet()
         cachedEnhancedCards = resolved
+        val nextAids = resolved.map { it.syntheticAid }.toSet()
+        if (nextAids != prevAids) {
+            onCardsChanged()
+        }
     }
 
     fun findCardByAid(aid: String?): InjectedHceCard? {

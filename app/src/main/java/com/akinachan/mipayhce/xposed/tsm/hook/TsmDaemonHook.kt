@@ -10,6 +10,7 @@ import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.tsm.bridge.TsmActivationNotifier
 import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.tsm.store.TsmOrphanCardCleaner
 import com.akinachan.mipayhce.xposed.tsm.store.TsmSyntheticCardFactory
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
@@ -18,7 +19,8 @@ import java.lang.reflect.Method
 internal class TsmDaemonHook(
     private val module: XposedModule,
     private val cardStore: TsmCardStore,
-    private val notifier: TsmActivationNotifier
+    private val notifier: TsmActivationNotifier,
+    private val orphanCleaner: TsmOrphanCardCleaner
 ) {
     private var activateRecordGetInstance: Method? = null
     private var activateRecordGetAid: Method? = null
@@ -135,6 +137,7 @@ internal class TsmDaemonHook(
                     try {
                         val result = chain.proceed()
                         val ctx = getBinderContext(chain.thisObject) ?: return@intercept result
+                        orphanCleaner.attachContext(ctx, classLoader, triggerReconcile = true)
                         val activeAid = getActiveRecordAid(ctx)
                         if (SharedConstants.isSyntheticAid(activeAid)) {
                             val alreadyActivated = lastActivatedAidInA3.get() == activeAid
