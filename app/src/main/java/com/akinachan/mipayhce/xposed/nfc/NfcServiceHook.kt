@@ -31,6 +31,7 @@ class NfcServiceHook(private val module: XposedModule) {
     private var nfcServiceInstance: Any? = null
 
     private var sendDataMethod: Method? = null
+    private var getDefaultSeSettingMethod: Method? = null
     private var aidEntryCtor: Constructor<*>? = null
 
     @Volatile
@@ -38,6 +39,9 @@ class NfcServiceHook(private val module: XposedModule) {
 
     @Volatile
     private var sessionIntercepted: Boolean = false
+
+    @Volatile
+    private var walletSwitchBypass: Boolean = false
 
     @Volatile
     private var lastRfOnSentMs: Long = 0L
@@ -57,6 +61,7 @@ class NfcServiceHook(private val module: XposedModule) {
 
     private val stateManager: NfcTargetStateManager = NfcTargetStateManager(
         module = module,
+        isMiWalletSelected = ::isMiWalletSelected,
         onApplyTarget = { target, reason ->
             executeOrDeferRoutingAction(reason) {
                 val effectiveTarget = stateManager.currentValidTarget() ?: target
@@ -89,6 +94,19 @@ class NfcServiceHook(private val module: XposedModule) {
                     reason = "restore:$reason"
                 )
             }
+        },
+        onSuspendToNativeWallet = { reason ->
+            deferredHandler.removeCallbacks(pendingSessionTimeoutRunnable)
+            synchronized(pendingActionLock) {
+                pendingPostSessionAction = null
+            }
+            sessionIntercepted = false
+            forwarder?.unbind()
+            forwarder = null
+            routingController.resetNativeUidAndAtsIfNeeded(
+                nfcServiceProvider = { nfcServiceInstance },
+                reason = reason
+            )
         }
     )
 
@@ -147,6 +165,7 @@ class NfcServiceHook(private val module: XposedModule) {
             nfcServiceClass.declaredMethods.firstOrNull {
                 it.name == "getDefaultSeSetting" && it.parameterTypes.isEmpty()
             }?.let { m ->
+                getDefaultSeSettingMethod = m.apply { isAccessible = true }
                 module.hook(m).intercept { chain ->
                     if (bypassDefaultSeSpoof.get() != true && stateManager.currentValidTarget() != null) {
                         return@intercept NfcRoutingController.ROUTE_HOST
@@ -157,25 +176,57 @@ class NfcServiceHook(private val module: XposedModule) {
 
             // External callers (e.g. MiNfcAdapter.getSeRouting() from com.miui.tsmclient) must see
             // the real system default wallet setting, otherwise DoubleClickActivity prompts to set
-            // Mi Wallet as default.
+            // Mi Wallet as default. Also observe setSeRouting(int) so switching to HCE Wallet
+            // suspends MiPayHCE and restores native Android behavior (routing, UID/ATS, RF_ON).
             var getSeRoutingHooked = false
+            var setSeRoutingHooked = false
             for (innerClass in nfcServiceClass.declaredClasses) {
-                val getSeRouting = innerClass.declaredMethods.firstOrNull {
+                innerClass.declaredMethods.firstOrNull {
                     it.name == "getSeRouting" && it.parameterTypes.isEmpty()
-                } ?: continue
-                module.hook(getSeRouting).intercept { chain ->
-                    bypassDefaultSeSpoof.set(true)
-                    try {
-                        chain.proceed()
-                    } finally {
-                        bypassDefaultSeSpoof.remove()
+                }?.let { getSeRouting ->
+                    module.hook(getSeRouting).intercept { chain ->
+                        bypassDefaultSeSpoof.set(true)
+                        try {
+                            chain.proceed()
+                        } finally {
+                            bypassDefaultSeSpoof.remove()
+                        }
                     }
+                    getSeRoutingHooked = true
+                    module.log(Log.INFO, MiPayHceModule.TAG, "Installed getSeRouting() bypass on ${innerClass.simpleName}")
                 }
-                getSeRoutingHooked = true
-                module.log(Log.INFO, MiPayHceModule.TAG, "Installed getSeRouting() bypass on ${innerClass.simpleName}")
+
+                innerClass.declaredMethods.firstOrNull {
+                    it.name == "setSeRouting" &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == Int::class.javaPrimitiveType
+                }?.let { setSeRouting ->
+                    module.hook(setSeRouting).intercept { chain ->
+                        val seId = (chain.getArg(0) as? Int) ?: -1
+                        walletSwitchBypass = true
+                        val result = try {
+                            chain.proceed()
+                        } finally {
+                            walletSwitchBypass = false
+                        }
+                        val nowMiWallet = isMiWalletSelected()
+                        module.log(
+                            Log.INFO,
+                            MiPayHceModule.TAG,
+                            "System wallet changed: seId=$seId, isMiWallet=$nowMiWallet"
+                        )
+                        stateManager.onSystemWalletChanged(nowMiWallet)
+                        result
+                    }
+                    setSeRoutingHooked = true
+                    module.log(Log.INFO, MiPayHceModule.TAG, "Installed setSeRouting(int) listener on ${innerClass.simpleName}")
+                }
             }
             if (!getSeRoutingHooked) {
                 module.log(Log.WARN, MiPayHceModule.TAG, "getSeRouting() not found in NfcService declaredClasses")
+            }
+            if (!setSeRoutingHooked) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "setSeRouting(int) not found in NfcService declaredClasses")
             }
 
             nfcServiceClass.declaredMethods.firstOrNull {
@@ -413,6 +464,22 @@ class NfcServiceHook(private val module: XposedModule) {
             method.invoke(svc, data)
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "NfcService.sendData failed", t)
+        }
+    }
+
+    private fun isMiWalletSelected(): Boolean {
+        if (walletSwitchBypass) return false
+        val svc = nfcServiceInstance ?: return false
+        val method = getDefaultSeSettingMethod ?: return false
+        bypassDefaultSeSpoof.set(true)
+        return try {
+            val realSe = method.invoke(svc) as? Int
+            realSe == NfcRoutingController.ROUTE_ESE
+        } catch (t: Throwable) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to read real default SE setting", t)
+            false
+        } finally {
+            bypassDefaultSeSpoof.remove()
         }
     }
 

@@ -226,6 +226,8 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/tsm/hook/TsmQuickSwipeH
 
 Source: `app/src/main/java/com/akinachan/mipayhce/xposed/nfc/NfcServiceHook.kt`
 
+> **System default wallet gating**: All NFC-side routing overrides, `RF_ON` wake-ups, APDU forwarding, and custom UID/ATS writes apply only when the real system default wallet is **Mi Wallet** (`ROUTE_ID_SMX = 1`). When switched to **HCE Wallet** (`0`) or any other wallet, the module suspends itself and resets custom UID/ATS back to native Android behavior.
+
 #### 22. `NfcService` constructors
 - **Target class & method**: All declared constructors of `com.android.nfc.NfcService`
 - **Original purpose**: Initializes the system NFC service, `DeviceHost`, and service context.
@@ -246,6 +248,13 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/nfc/NfcServiceHook.kt`
 - **Hook behavior**: Sets `ThreadLocal<Boolean>` `bypassDefaultSeSpoof` to `true` around `chain.proceed()`, clearing it in `finally`.
 - **Impact**: Only re-entrant calls to `getDefaultSeSetting()` on the same thread during `getSeRouting()`.
 - **Purpose**: Prevents `DoubleClickActivity` from seeing `0` and showing "Set Mi Wallet as your default wallet or payment method first" when a default HCE card is active.
+
+#### 24b. `NfcService$*#setSeRouting(int)`
+- **Target class & method**: `setSeRouting(int)` on any inner class declared in `com.android.nfc.NfcService` (`MiNfcAdapterService` AIDL implementation)
+- **Original purpose**: Switches the system default wallet (`0 = HCE Wallet`, `1 = Mi Wallet / eSE`, `2 = SIM`), updates `PREF_SET_DEFAULT_ROUTE_ID`, and clears/rebuilds/commits the NFCC routing table.
+- **Hook behavior**: Temporarily sets `walletSwitchBypass = true` around `chain.proceed()` so `setDefaultWallet`, `onNfcEnabled`, `computeRoutingParameters`, and `commitRouting` execute natively. After resetting the flag in `finally`, reads the real default wallet and calls `stateManager.onSystemWalletChanged(nowMiWallet)`. Switching away from Mi Wallet cancels deferred actions, clears the transient slot, unbinds the forwarder, and calls `resetNativeUidAndAtsIfNeeded()` to restore random UID and default ATS. Switching back to Mi Wallet re-activates any stored `defaultTarget` when no transient target is active.
+- **Impact**: Global NFC routing, discovery, `RF_ON` wake-up, APDU forwarding, and custom UID/ATS state across wallet switches.
+- **Purpose**: Ensures selecting HCE Wallet in system settings fully restores native Android card emulation (no MiPay popup, no leftover custom UID/ATS), while switching back to Mi Wallet seamlessly resumes hijacking.
 
 #### 25. `NfcService#GetDefaultRouteEntry()`
 - **Target class & method**: `com.android.nfc.NfcService#GetDefaultRouteEntry()`

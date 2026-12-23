@@ -226,6 +226,8 @@ HceApduForwarder ◄──► 目标 HostApduService
 
 对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/nfc/NfcServiceHook.kt`
 
+> **系统默认钱包联动**：NFC 侧的全部路由劫持、`RF_ON` 联动、APDU 转发与自定义 UID/ATS 仅在系统真实默认钱包为**小米钱包**（`ROUTE_ID_SMX = 1`）时生效；切换到 **HCE 钱包**（`0`）或其他非小米钱包时，模块自动暂停接管并复位自定义 UID/ATS，完全恢复为 Android 原生行为。
+
 #### 22. `NfcService` 所有构造函数
 - **目标类与方法**：`com.android.nfc.NfcService` 的全部声明构造函数
 - **原方法作用**：初始化系统 NFC 服务实例、底层 `DeviceHost` 与内部上下文。
@@ -246,6 +248,13 @@ HceApduForwarder ◄──► 目标 HostApduService
 - **Hook 行为**：在调用原方法前将 `ThreadLocal<Boolean>` `bypassDefaultSeSpoof` 置为 `true`，在 `finally` 中 `remove()`，原样返回原方法结果。
 - **影响范围**：仅限当前线程调用 `getSeRouting()` 期间对 `getDefaultSeSetting()` 的重入读取。
 - **设计目的**：修复默认 HCE 卡激活时 `DoubleClickActivity` 误读到 `0` 而弹出“请先将小米钱包设为默认钱包”提示的问题，让外部看到真实的默认钱包设置。
+
+#### 24b. `NfcService$*#setSeRouting(int)`
+- **目标类与方法**：`com.android.nfc.NfcService` 任意内部类中的 `setSeRouting(int)`（`MiNfcAdapterService` AIDL 实现）
+- **原方法作用**：在系统设置中切换默认钱包（`0 = HCE 钱包`、`1 = 小米钱包/eSE`、`2 = SIM`），写入 `PREF_SET_DEFAULT_ROUTE_ID` 并清空重算/提交 NFCC 路由表。
+- **Hook 行为**：调用原方法期间临时将 `walletSwitchBypass` 置为 `true`，确保系统自身的 `setDefaultWallet`、`onNfcEnabled`、`computeRoutingParameters`、`commitRouting` 完全按原生流程执行；在 `finally` 复位后读取真实默认钱包值并调用 `stateManager.onSystemWalletChanged(nowMiWallet)`。切离小米钱包时清空临时槽位与延迟任务、解绑转发器并调用 `resetNativeUidAndAtsIfNeeded()` 复位 UID/ATS；切回小米钱包且无临时目标时自动重新激活已缓存的 `defaultTarget`。
+- **影响范围**：系统设置切换默认钱包后的全局 NFC 路由、Discovery、`RF_ON` 弹窗、APDU 转发与自定义 UID/ATS 状态。
+- **设计目的**：确保用户选择“使用 HCE 钱包”时 100% 恢复 Android 原生刷卡体验（不再弹 MiPay、不残留自定义 UID/ATS），切回“使用小米钱包”时无缝恢复接管。
 
 #### 25. `NfcService#GetDefaultRouteEntry()`
 - **目标类与方法**：`com.android.nfc.NfcService#GetDefaultRouteEntry()`

@@ -12,8 +12,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal class NfcTargetStateManager(
     private val module: XposedModule,
+    private val isMiWalletSelected: () -> Boolean,
     private val onApplyTarget: (target: ActiveHceTarget, reason: String) -> Unit,
-    private val onRestoreEse: (reason: String) -> Unit
+    private val onRestoreEse: (reason: String) -> Unit,
+    private val onSuspendToNativeWallet: (reason: String) -> Unit
 ) {
     @Volatile
     private var defaultTarget: ActiveHceTarget? = null
@@ -27,9 +29,10 @@ internal class NfcTargetStateManager(
         clearTransientTarget("ttl_expired")
     }
 
-    fun isDefaultOnlyActive(): Boolean = defaultTarget != null && transientTarget == null
+    fun isDefaultOnlyActive(): Boolean = isMiWalletSelected() && defaultTarget != null && transientTarget == null
 
     fun currentValidTarget(): ActiveHceTarget? {
+        if (!isMiWalletSelected()) return null
         val t = transientTarget
         if (t != null) {
             if (t.isExpired()) {
@@ -78,6 +81,7 @@ internal class NfcTargetStateManager(
             persistent = persistent
         )
 
+        val miWallet = isMiWalletSelected()
         val prevEffective = currentValidTarget()
         if (persistent) {
             defaultTarget = target
@@ -86,6 +90,14 @@ internal class NfcTargetStateManager(
                 MiPayHceModule.TAG,
                 "Default persistent HCE target set: $cardName ($pkg/$svc), aids=${aids.size}, uid=${customUidHex ?: "random(default)"}, ats=${customAtsHex ?: "default"}"
             )
+            if (!miWallet) {
+                module.log(
+                    Log.INFO,
+                    MiPayHceModule.TAG,
+                    "Default HCE target stored while system wallet is not Mi Wallet; waiting for switch back"
+                )
+                return
+            }
             if (transientTarget == null) {
                 if (routingHijacked.get() && isSameRoutingConfig(prevEffective, target)) {
                     module.log(
@@ -104,6 +116,14 @@ internal class NfcTargetStateManager(
                 )
             }
         } else {
+            if (!miWallet) {
+                module.log(
+                    Log.INFO,
+                    MiPayHceModule.TAG,
+                    "Ignoring transient HCE activation ($cardName) because system wallet is not Mi Wallet"
+                )
+                return
+            }
             transientTarget = target
             expiryHandler.removeCallbacks(expiryRunnable)
             expiryHandler.postDelayed(expiryRunnable, SharedConstants.ACTIVE_TARGET_TTL_MS)
@@ -124,6 +144,21 @@ internal class NfcTargetStateManager(
         }
     }
 
+    fun onSystemWalletChanged(isMiWallet: Boolean) {
+        if (!isMiWallet) {
+            expiryHandler.removeCallbacks(expiryRunnable)
+            transientTarget = null
+            routingHijacked.set(false)
+            onSuspendToNativeWallet("wallet_switched_away_from_mi")
+            return
+        }
+        val def = defaultTarget
+        if (transientTarget == null && def != null) {
+            module.log(Log.INFO, MiPayHceModule.TAG, "System wallet switched to Mi Wallet; activating default HCE target: ${def.cardName}")
+            activateRouting(def, "activate:wallet_switched_to_mi:${def.cardName}")
+        }
+    }
+
     private fun activateRouting(target: ActiveHceTarget, reason: String) {
         routingHijacked.set(true)
         onApplyTarget(target, reason)
@@ -136,6 +171,11 @@ internal class NfcTargetStateManager(
             module.log(Log.INFO, MiPayHceModule.TAG, "Cleared transient HCE target ($reason)")
         }
         transientTarget = null
+
+        if (!isMiWalletSelected()) {
+            routingHijacked.set(false)
+            return
+        }
 
         val def = defaultTarget
         if (def != null) {
@@ -160,6 +200,11 @@ internal class NfcTargetStateManager(
             module.log(Log.INFO, MiPayHceModule.TAG, "Cleared default persistent HCE target ($reason)")
         }
         defaultTarget = null
+
+        if (!isMiWalletSelected()) {
+            routingHijacked.set(false)
+            return
+        }
 
         if (transientTarget == null) {
             restoreEseIfNeeded(reason)

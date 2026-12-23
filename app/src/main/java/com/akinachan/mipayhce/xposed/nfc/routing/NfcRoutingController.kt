@@ -209,6 +209,57 @@ class NfcRoutingController(private val module: XposedModule) {
         }
     }
 
+    fun resetNativeUidAndAtsIfNeeded(
+        nfcServiceProvider: () -> Any?,
+        reason: String
+    ) {
+        routingExecutor.execute {
+            synchronized(routingLock) {
+                val shouldResetUid = uidModified.compareAndSet(true, false)
+                val shouldResetAts = atsModified.compareAndSet(true, false)
+                if (!shouldResetUid && !shouldResetAts) {
+                    return@execute
+                }
+                val instance = nfcServiceProvider() ?: run {
+                    module.log(Log.WARN, MiPayHceModule.TAG, "resetNativeUidAndAtsIfNeeded($reason) skipped: NfcService instance is null")
+                    return@execute
+                }
+                val enabled = try {
+                    (isNfcEnabledMethod?.invoke(instance) as? Boolean) ?: false
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!enabled) {
+                    module.log(Log.INFO, MiPayHceModule.TAG, "resetNativeUidAndAtsIfNeeded($reason) skipped: NFC disabled")
+                    return@execute
+                }
+
+                try {
+                    val deviceHost = ReflectUtils.getField(instance, "mDeviceHost")
+                    val discoveryPaused = setDiscoveryEnabled(instance, deviceHost, false)
+                    if (shouldResetUid) {
+                        val rc = NciNativeBridge.setUid(null)
+                        module.log(Log.INFO, MiPayHceModule.TAG, "NCI LA_NFCID1 reset(random) [$reason] -> rc=$rc (paused=$discoveryPaused)")
+                    }
+                    if (shouldResetAts) {
+                        val atsRc = NciNativeBridge.setAts(null)
+                        module.log(Log.INFO, MiPayHceModule.TAG, "NCI ATS reset(default) [$reason] -> rc=$atsRc (paused=$discoveryPaused)")
+                    }
+                    try {
+                        Thread.sleep(30L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    if (discoveryPaused) {
+                        setDiscoveryEnabled(instance, deviceHost, true)
+                    }
+                } catch (t: Throwable) {
+                    module.log(Log.ERROR, MiPayHceModule.TAG, "resetNativeUidAndAtsIfNeeded($reason) failed", t)
+                }
+            }
+        }
+    }
+
     private fun setDiscoveryEnabled(nfcService: Any, deviceHost: Any?, enable: Boolean): Boolean {
         return try {
             val applyExt = applyRoutingExtMethod
@@ -232,6 +283,7 @@ class NfcRoutingController(private val module: XposedModule) {
 
     companion object {
         const val ROUTE_HOST = 0
+        const val ROUTE_ESE = 1
         // 0x01 (screen-on unlocked) | 0x08 (screen-off unlocked) | 0x10 (screen-on locked) | 0x20 (screen-off locked)
         const val POWER_STATE_HOST_ALL = 0x39
         const val HOST_DEFAULT_ROUTE_ENTRY = (ROUTE_HOST shl 8) or POWER_STATE_HOST_ALL
