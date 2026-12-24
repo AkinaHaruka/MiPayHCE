@@ -76,6 +76,7 @@ internal class TsmOrphanCardCleaner(
             }
 
             fun isDisabledOrDeletedSyntheticAid(aid: String): Boolean {
+                if (!SharedConstants.isSyntheticAid(aid)) return false
                 if (isDeletedSyntheticAid(aid)) return true
                 if (aid.startsWith(SharedConstants.ENHANCED_AID_PREFIX)) {
                     val serviceKey = aid
