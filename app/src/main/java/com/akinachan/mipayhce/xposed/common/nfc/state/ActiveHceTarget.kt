@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.nfc.state
+package com.akinachan.mipayhce.xposed.common.nfc.state
 
 import com.akinachan.mipayhce.data.constants.SharedConstants
 

@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm.store
+package com.akinachan.mipayhce.xposed.common.tsm.store
 
 import android.app.KeyguardManager
 import android.content.Context

@@ -1,10 +1,12 @@
-package com.akinachan.mipayhce.xposed.tsm.store
+package com.akinachan.mipayhce.xposed.hyperos4.tsm.store
 
 import android.content.Context
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.tsm.bridge.TsmActivationNotifier
+import com.akinachan.mipayhce.xposed.common.tsm.bridge.TsmActivationNotifier
+import com.akinachan.mipayhce.xposed.common.tsm.store.OrphanCardReconciler
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.Executors
 
@@ -12,7 +14,7 @@ internal class TsmOrphanCardCleaner(
     private val module: XposedModule,
     private val cardStore: TsmCardStore,
     private val notifier: TsmActivationNotifier
-) {
+) : OrphanCardReconciler {
     @Volatile
     private var appContext: Context? = null
 
@@ -27,7 +29,7 @@ internal class TsmOrphanCardCleaner(
         Thread(runnable, "MiPayHCE-GC").apply { isDaemon = true }
     }
 
-    fun attachContext(context: Context?, classLoader: ClassLoader, triggerReconcile: Boolean = false) {
+    override fun attachContext(context: Context?, classLoader: ClassLoader, triggerReconcile: Boolean) {
         if (context != null) {
             appContext = context.applicationContext ?: context
         }
@@ -37,7 +39,7 @@ internal class TsmOrphanCardCleaner(
         }
     }
 
-    fun scheduleReconcile(force: Boolean = false) {
+    override fun scheduleReconcile(force: Boolean) {
         val ctx = appContext ?: return
         val cl = appClassLoader ?: return
         val now = System.currentTimeMillis()
@@ -74,6 +76,7 @@ internal class TsmOrphanCardCleaner(
             }
 
             fun isDisabledOrDeletedSyntheticAid(aid: String): Boolean {
+                if (!SharedConstants.isSyntheticAid(aid)) return false
                 if (isDeletedSyntheticAid(aid)) return true
                 if (aid.startsWith(SharedConstants.ENHANCED_AID_PREFIX)) {
                     val serviceKey = aid
@@ -102,7 +105,7 @@ internal class TsmOrphanCardCleaner(
             val fenceMapObj = loadMethod.invoke(null, context) ?: return
 
             val mapField = fenceMapClass.declaredFields.firstOrNull { f ->
-                f.name == "a" || f.name == "f11289a" || Map::class.java.isAssignableFrom(f.type)
+                f.name == "a" || f.name == "f11081a" || f.name == "f11289a" || Map::class.java.isAssignableFrom(f.type)
             }?.apply { isAccessible = true } ?: return
 
             val rawMap = mapField.get(fenceMapObj) as? Map<*, *> ?: return
@@ -170,10 +173,10 @@ internal class TsmOrphanCardCleaner(
     ) {
         var needInitSeCards = false
         try {
-            val r2Class = classLoader.loadClass("com.miui.tsmclient.util.r2")
+            val prefClass = classLoader.loadClass("com.miui.tsmclient.util.w2")
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
 
-            val getRfData = r2Class.getDeclaredMethod("h", Context::class.java, Boolean::class.javaPrimitiveType)
+            val getRfData = prefClass.getDeclaredMethod("h", Context::class.java, Boolean::class.javaPrimitiveType)
                 .apply { isAccessible = true }
             val rfData = getRfData.invoke(null, context, false)
             val defaultAid = rfData?.javaClass?.getDeclaredMethod("getAid")
@@ -181,7 +184,7 @@ internal class TsmOrphanCardCleaner(
                 ?.invoke(rfData) as? String
 
             if (defaultAid != null && isDisabledOrDeleted(defaultAid)) {
-                val saveRfData = r2Class.getDeclaredMethod(
+                val saveRfData = prefClass.getDeclaredMethod(
                     "v",
                     Context::class.java,
                     cardInfoClass,
@@ -192,7 +195,7 @@ internal class TsmOrphanCardCleaner(
                 needInitSeCards = true
             }
 
-            val getString = r2Class.getDeclaredMethod(
+            val getString = prefClass.getDeclaredMethod(
                 "j",
                 Context::class.java,
                 String::class.java,
@@ -200,7 +203,7 @@ internal class TsmOrphanCardCleaner(
             ).apply { isAccessible = true }
             val quickAid = getString.invoke(null, context, "key_rf_intelligent_quick_card_aid", null) as? String
             if (quickAid != null && isDisabledOrDeleted(quickAid)) {
-                val removeKey = r2Class.getDeclaredMethod("t", Context::class.java, String::class.java)
+                val removeKey = prefClass.getDeclaredMethod("t", Context::class.java, String::class.java)
                     .apply { isAccessible = true }
                 removeKey.invoke(null, context, "key_rf_intelligent_quick_card_aid")
                 module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared quick pick card pref: $quickAid")

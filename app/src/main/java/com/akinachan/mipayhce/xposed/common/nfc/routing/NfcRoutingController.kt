@@ -1,12 +1,12 @@
-package com.akinachan.mipayhce.xposed.nfc.routing
+package com.akinachan.mipayhce.xposed.common.nfc.routing
 
 import android.os.Handler
 import android.util.Log
 import com.akinachan.mipayhce.data.model.NfcHexUtils
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
-import com.akinachan.mipayhce.xposed.nfc.NciNativeBridge
-import com.akinachan.mipayhce.xposed.nfc.state.ActiveHceTarget
+import com.akinachan.mipayhce.xposed.common.nfc.NciNativeBridge
+import com.akinachan.mipayhce.xposed.common.nfc.state.ActiveHceTarget
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.util.concurrent.Executors
