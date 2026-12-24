@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm.hook
+package com.akinachan.mipayhce.xposed.hyperos3.tsm.hook
 
 import android.content.Context
 import android.content.Intent
@@ -8,10 +8,10 @@ import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
-import com.akinachan.mipayhce.xposed.tsm.bridge.TsmActivationNotifier
-import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
-import com.akinachan.mipayhce.xposed.tsm.store.TsmOrphanCardCleaner
-import com.akinachan.mipayhce.xposed.tsm.store.TsmSyntheticCardFactory
+import com.akinachan.mipayhce.xposed.common.tsm.bridge.TsmActivationNotifier
+import com.akinachan.mipayhce.xposed.common.tsm.store.OrphanCardReconciler
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmSyntheticCardFactory
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
@@ -20,7 +20,7 @@ internal class TsmDaemonHook(
     private val module: XposedModule,
     private val cardStore: TsmCardStore,
     private val notifier: TsmActivationNotifier,
-    private val orphanCleaner: TsmOrphanCardCleaner
+    private val orphanCleaner: OrphanCardReconciler
 ) {
     private var activateRecordGetInstance: Method? = null
     private var activateRecordGetAid: Method? = null

@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm.bridge
+package com.akinachan.mipayhce.xposed.common.tsm.bridge
 
 import android.content.Context
 import android.content.Intent
@@ -10,7 +10,7 @@ import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
 
 internal class TsmActivationNotifier(private val module: XposedModule) {

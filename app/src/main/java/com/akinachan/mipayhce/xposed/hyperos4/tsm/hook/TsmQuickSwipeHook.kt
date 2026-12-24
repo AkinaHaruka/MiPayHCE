@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm.hook
+package com.akinachan.mipayhce.xposed.hyperos4.tsm.hook
 
 import android.app.Activity
 import android.content.Context
@@ -9,9 +9,9 @@ import android.view.View
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
-import com.akinachan.mipayhce.xposed.tsm.bridge.TsmActivationNotifier
-import com.akinachan.mipayhce.xposed.tsm.render.TsmSlideViewRenderer
-import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.common.tsm.bridge.TsmActivationNotifier
+import com.akinachan.mipayhce.xposed.common.tsm.render.TsmSlideViewRenderer
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -64,20 +64,20 @@ internal class TsmQuickSwipeHook(
     }
 
     private fun hookSettingsPreferenceIcons(classLoader: ClassLoader) {
-        val preferenceClasses = listOf(
-            "com.miui.tsmclient.ui.widget.ServerIconRadioButtonPreference",
-            "com.miui.tsmclient.ui.widget.ExtendTextPreference"
+        val preferenceTargets = listOf(
+            "com.miui.tsmclient.ui.widget.ServerIconRadioButtonPreference" to "f1",
+            "com.miui.tsmclient.ui.widget.ExtendTextPreference" to "g1"
         )
-        for (className in preferenceClasses) {
+        for ((className, methodName) in preferenceTargets) {
             try {
                 val prefClass = classLoader.loadClass(className)
-                val f1Method = prefClass.getDeclaredMethod("f1", String::class.java, Int::class.javaPrimitiveType)
+                val loadIconMethod = prefClass.getDeclaredMethod(methodName, String::class.java, Int::class.javaPrimitiveType)
                 val getContextMethod = findPreferenceMethod(prefClass, "n", emptyArray())
                     ?: findPreferenceMethod(prefClass, "getContext", emptyArray())
                 val setIconMethod = findPreferenceMethod(prefClass, "C0", arrayOf(Drawable::class.java))
                     ?: findPreferenceMethod(prefClass, "setIcon", arrayOf(Drawable::class.java))
 
-                module.hook(f1Method).intercept { chain ->
+                module.hook(loadIconMethod).intercept { chain ->
                     val aid = chain.getArg(0) as? String
                     if (!SharedConstants.isSyntheticAid(aid)) {
                         return@intercept chain.proceed()
@@ -106,8 +106,8 @@ internal class TsmQuickSwipeHook(
 
     private fun hookSimpleSwipeNotificationIcon(classLoader: ClassLoader) {
         try {
-            val utilClass = classLoader.loadClass("com.miui.tsmclient.util.f3")
-            val callbackClass = classLoader.loadClass("com.miui.tsmclient.util.f3\$c")
+            val utilClass = classLoader.loadClass("com.miui.tsmclient.util.l3")
+            val callbackClass = classLoader.loadClass("com.miui.tsmclient.util.l3\$c")
             val onSuccessMethod = callbackClass.getDeclaredMethod("c", Icon::class.java)
                 .apply { isAccessible = true }
 
@@ -162,20 +162,20 @@ internal class TsmQuickSwipeHook(
 
     private fun hookCardRequiresFingerprint(classLoader: ClassLoader) {
         try {
-            val fragmentClass = classLoader.loadClass("k7.n0")
+            val fragmentClass = classLoader.loadClass("l7.l0")
             val method = try {
-                fragmentClass.getDeclaredMethod("E7")
+                fragmentClass.getDeclaredMethod("m7")
             } catch (_: NoSuchMethodException) {
                 return
             }
 
             module.hook(method).intercept { chain ->
                 val fragmentObj = chain.thisObject ?: return@intercept chain.proceed()
-                val stackItem = ReflectUtils.getField(fragmentObj, "H0") ?: return@intercept chain.proceed()
+                val stackItem = ReflectUtils.getField(fragmentObj, "J0") ?: return@intercept chain.proceed()
                 val cardInfo = try {
                     stackItem.javaClass.getDeclaredMethod("a").apply { isAccessible = true }.invoke(stackItem)
                 } catch (_: Throwable) {
-                    ReflectUtils.getField(stackItem, "f14164a")
+                    ReflectUtils.getField(stackItem, "f14132a")
                 } ?: return@intercept chain.proceed()
 
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
@@ -198,16 +198,16 @@ internal class TsmQuickSwipeHook(
                 chain.proceed()
             }
         } catch (t: Throwable) {
-            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SwitchCardFragment.E7()", t)
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SwitchCardFragment.m7()", t)
         }
     }
 
     private fun hookCardActivation(classLoader: ClassLoader) {
         try {
-            val fragmentClass = classLoader.loadClass("k7.n0")
+            val fragmentClass = classLoader.loadClass("l7.l0")
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
             val activateMethod = try {
-                fragmentClass.getDeclaredMethod("Z6", cardInfoClass)
+                fragmentClass.getDeclaredMethod("I6", cardInfoClass)
             } catch (_: NoSuchMethodException) {
                 fragmentClass.declaredMethods.firstOrNull { m ->
                     Modifier.isPrivate(m.modifiers) &&

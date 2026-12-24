@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.tsm.render
+package com.akinachan.mipayhce.xposed.common.tsm.render
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -26,7 +26,7 @@ import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
-import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
 
 internal class TsmSlideViewRenderer(private val module: XposedModule) {
@@ -109,6 +109,8 @@ internal class TsmSlideViewRenderer(private val module: XposedModule) {
 
         findByName("card_title_group")?.visibility = View.VISIBLE
         val titleView = (findByName("card_title") as? TextView)
+            ?: (ReflectUtils.getField(view, "m") as? TextView)
+            ?: (ReflectUtils.getField(view, "f14840m") as? TextView)
             ?: (ReflectUtils.getField(view, "f14998m") as? TextView)
         titleView?.apply {
             text = cardName
@@ -118,6 +120,8 @@ internal class TsmSlideViewRenderer(private val module: XposedModule) {
         }
 
         val numView = (findByName("card_num") as? TextView)
+            ?: (ReflectUtils.getField(view, "o") as? TextView)
+            ?: (ReflectUtils.getField(view, "f14842o") as? TextView)
             ?: (ReflectUtils.getField(view, "f15000o") as? TextView)
         numView?.visibility = View.GONE
         (findByName("card_num_right") as? TextView)?.visibility = View.GONE

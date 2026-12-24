@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.nfc.state
+package com.akinachan.mipayhce.xposed.common.nfc.state
 
 import android.content.Intent
 import android.os.Handler

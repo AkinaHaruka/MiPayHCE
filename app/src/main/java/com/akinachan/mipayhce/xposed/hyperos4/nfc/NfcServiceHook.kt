@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.nfc
+package com.akinachan.mipayhce.xposed.hyperos4.nfc
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -12,10 +12,10 @@ import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
-import com.akinachan.mipayhce.xposed.nfc.forward.HceApduForwarder
-import com.akinachan.mipayhce.xposed.nfc.routing.NfcRoutingController
-import com.akinachan.mipayhce.xposed.nfc.state.ActiveHceTarget
-import com.akinachan.mipayhce.xposed.nfc.state.NfcTargetStateManager
+import com.akinachan.mipayhce.xposed.common.nfc.forward.HceApduForwarder
+import com.akinachan.mipayhce.xposed.common.nfc.routing.NfcRoutingController
+import com.akinachan.mipayhce.xposed.common.nfc.state.ActiveHceTarget
+import com.akinachan.mipayhce.xposed.common.nfc.state.NfcTargetStateManager
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
@@ -180,53 +180,75 @@ class NfcServiceHook(private val module: XposedModule) {
             // suspends MiPayHCE and restores native Android behavior (routing, UID/ATS, RF_ON).
             var getSeRoutingHooked = false
             var setSeRoutingHooked = false
-            for (innerClass in nfcServiceClass.declaredClasses) {
-                innerClass.declaredMethods.firstOrNull {
-                    it.name == "getSeRouting" && it.parameterTypes.isEmpty()
-                }?.let { getSeRouting ->
-                    module.hook(getSeRouting).intercept { chain ->
-                        bypassDefaultSeSpoof.set(true)
-                        try {
-                            chain.proceed()
-                        } finally {
-                            bypassDefaultSeSpoof.remove()
+
+            fun tryHookMiNfcAdapterMethods(candidateClass: Class<*>) {
+                if (!getSeRoutingHooked) {
+                    candidateClass.declaredMethods.firstOrNull {
+                        it.name == "getSeRouting" && it.parameterTypes.isEmpty()
+                    }?.let { getSeRouting ->
+                        module.hook(getSeRouting).intercept { chain ->
+                            bypassDefaultSeSpoof.set(true)
+                            try {
+                                chain.proceed()
+                            } finally {
+                                bypassDefaultSeSpoof.remove()
+                            }
                         }
+                        getSeRoutingHooked = true
+                        module.log(Log.INFO, MiPayHceModule.TAG, "Installed getSeRouting() bypass on ${candidateClass.simpleName}")
                     }
-                    getSeRoutingHooked = true
-                    module.log(Log.INFO, MiPayHceModule.TAG, "Installed getSeRouting() bypass on ${innerClass.simpleName}")
                 }
 
-                innerClass.declaredMethods.firstOrNull {
-                    it.name == "setSeRouting" &&
-                        it.parameterTypes.size == 1 &&
-                        it.parameterTypes[0] == Int::class.javaPrimitiveType
-                }?.let { setSeRouting ->
-                    module.hook(setSeRouting).intercept { chain ->
-                        val seId = (chain.getArg(0) as? Int) ?: -1
-                        walletSwitchBypass = true
-                        val result = try {
-                            chain.proceed()
-                        } finally {
-                            walletSwitchBypass = false
+                if (!setSeRoutingHooked) {
+                    candidateClass.declaredMethods.firstOrNull {
+                        it.name == "setSeRouting" &&
+                            it.parameterTypes.size == 1 &&
+                            it.parameterTypes[0] == Int::class.javaPrimitiveType
+                    }?.let { setSeRouting ->
+                        module.hook(setSeRouting).intercept { chain ->
+                            val seId = (chain.getArg(0) as? Int) ?: -1
+                            walletSwitchBypass = true
+                            val result = try {
+                                chain.proceed()
+                            } finally {
+                                walletSwitchBypass = false
+                            }
+                            val nowMiWallet = isMiWalletSelected()
+                            module.log(
+                                Log.INFO,
+                                MiPayHceModule.TAG,
+                                "System wallet changed: seId=$seId, isMiWallet=$nowMiWallet"
+                            )
+                            stateManager.onSystemWalletChanged(nowMiWallet)
+                            result
                         }
-                        val nowMiWallet = isMiWalletSelected()
-                        module.log(
-                            Log.INFO,
-                            MiPayHceModule.TAG,
-                            "System wallet changed: seId=$seId, isMiWallet=$nowMiWallet"
-                        )
-                        stateManager.onSystemWalletChanged(nowMiWallet)
-                        result
+                        setSeRoutingHooked = true
+                        module.log(Log.INFO, MiPayHceModule.TAG, "Installed setSeRouting(int) listener on ${candidateClass.simpleName}")
                     }
-                    setSeRoutingHooked = true
-                    module.log(Log.INFO, MiPayHceModule.TAG, "Installed setSeRouting(int) listener on ${innerClass.simpleName}")
+                }
+            }
+
+            try {
+                val miNfcAdapterClass = classLoader.loadClass("com.android.nfc.NfcService\$MiNfcAdapterService")
+                tryHookMiNfcAdapterMethods(miNfcAdapterClass)
+            } catch (t: Throwable) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "Direct MiNfcAdapterService lookup failed, falling back to declaredClasses", t)
+            }
+
+            if (!getSeRoutingHooked || !setSeRoutingHooked) {
+                for (innerClass in nfcServiceClass.declaredClasses) {
+                    try {
+                        tryHookMiNfcAdapterMethods(innerClass)
+                    } catch (_: Throwable) {
+                    }
+                    if (getSeRoutingHooked && setSeRoutingHooked) break
                 }
             }
             if (!getSeRoutingHooked) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "getSeRouting() not found in NfcService declaredClasses")
+                module.log(Log.WARN, MiPayHceModule.TAG, "getSeRouting() not found in NfcService inner classes")
             }
             if (!setSeRoutingHooked) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "setSeRouting(int) not found in NfcService declaredClasses")
+                module.log(Log.WARN, MiPayHceModule.TAG, "setSeRouting(int) not found in NfcService inner classes")
             }
 
             nfcServiceClass.declaredMethods.firstOrNull {

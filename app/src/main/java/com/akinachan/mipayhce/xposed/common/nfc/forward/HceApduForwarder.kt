@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.nfc.forward
+package com.akinachan.mipayhce.xposed.common.nfc.forward
 
 import android.app.ActivityManager
 import android.content.ComponentName
@@ -17,7 +17,7 @@ import android.os.Process
 import android.os.UserHandle
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.nfc.state.ActiveHceTarget
+import com.akinachan.mipayhce.xposed.common.nfc.state.ActiveHceTarget
 import io.github.libxposed.api.XposedModule
 import java.util.ArrayDeque
 

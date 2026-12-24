@@ -1,12 +1,12 @@
-package com.akinachan.mipayhce.xposed.tsm
+package com.akinachan.mipayhce.xposed.hyperos4.tsm
 
-import com.akinachan.mipayhce.xposed.tsm.bridge.TsmActivationNotifier
-import com.akinachan.mipayhce.xposed.tsm.hook.TsmCardManagerHook
-import com.akinachan.mipayhce.xposed.tsm.hook.TsmDaemonHook
-import com.akinachan.mipayhce.xposed.tsm.hook.TsmQuickSwipeHook
-import com.akinachan.mipayhce.xposed.tsm.render.TsmSlideViewRenderer
-import com.akinachan.mipayhce.xposed.tsm.store.TsmCardStore
-import com.akinachan.mipayhce.xposed.tsm.store.TsmOrphanCardCleaner
+import com.akinachan.mipayhce.xposed.common.tsm.bridge.TsmActivationNotifier
+import com.akinachan.mipayhce.xposed.common.tsm.hook.TsmCardManagerHook
+import com.akinachan.mipayhce.xposed.common.tsm.render.TsmSlideViewRenderer
+import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
+import com.akinachan.mipayhce.xposed.hyperos4.tsm.hook.TsmDaemonHook
+import com.akinachan.mipayhce.xposed.hyperos4.tsm.hook.TsmQuickSwipeHook
+import com.akinachan.mipayhce.xposed.hyperos4.tsm.store.TsmOrphanCardCleaner
 import io.github.libxposed.api.XposedModule
 
 class TsmClientHook(private val module: XposedModule) {

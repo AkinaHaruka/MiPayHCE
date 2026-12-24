@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.nfc
+package com.akinachan.mipayhce.xposed.common.nfc
 
 object NciNativeBridge {
     private val loaded: Boolean = try {
