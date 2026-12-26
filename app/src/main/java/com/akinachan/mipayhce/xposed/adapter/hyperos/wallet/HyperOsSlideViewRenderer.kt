@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos4.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -15,7 +15,7 @@ import android.widget.TextView
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 
-internal class HyperOs4SlideViewRenderer {
+internal class HyperOsSlideViewRenderer {
 
     fun renderSlideView(view: View, cardName: String, bitmap: Bitmap) {
         val ctx = view.context

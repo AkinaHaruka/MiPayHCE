@@ -1,15 +1,13 @@
 package com.akinachan.mipayhce.xposed.adapter
 
-import com.akinachan.mipayhce.xposed.adapter.hyperos3.HyperOs3SystemAdapter
-import com.akinachan.mipayhce.xposed.adapter.hyperos4.HyperOs4SystemAdapter
+import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSystemAdapter
 import com.akinachan.mipayhce.xposed.core.port.SystemAdapter
 
 object SystemAdapterRegistry {
 
     private val registeredAdapters: List<SystemAdapter> by lazy {
         listOf(
-            HyperOs4SystemAdapter(),
-            HyperOs3SystemAdapter()
+            HyperOsSystemAdapter()
         )
     }
 

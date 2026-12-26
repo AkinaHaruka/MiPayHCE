@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos3.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.content.Context
 import android.os.Bundle
@@ -9,7 +9,7 @@ import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Constructor
 
-internal class HyperOs3CardManagerHook(private val module: XposedModule) {
+internal class HyperOsCardManagerHook(private val module: XposedModule) {
 
     private var baseResponseCtor: Constructor<*>? = null
 
@@ -58,6 +58,10 @@ internal class HyperOs3CardManagerHook(private val module: XposedModule) {
                 val result = rawResult as? MutableList<Any?> ?: return@intercept rawResult
 
                 val ctx = ReflectUtils.getField(chain.thisObject, "mContext") as? Context
+                if (ctx != null) {
+                    listener.onWalletContextReady(ctx)
+                }
+
                 val injectedCards = listener.getInjectedCards(ctx)
                 if (injectedCards.isEmpty()) {
                     return@intercept result
@@ -74,7 +78,7 @@ internal class HyperOs3CardManagerHook(private val module: XposedModule) {
 
                 for (descriptor in injectedCards) {
                     if (existingAids.add(descriptor.cardId)) {
-                        HyperOs3SyntheticCardFactory.create(module, classLoader, descriptor)
+                        HyperOsSyntheticCardFactory.create(module, classLoader, descriptor)
                             ?.let { merged.add(it) }
                     }
                 }
@@ -93,10 +97,13 @@ internal class HyperOs3CardManagerHook(private val module: XposedModule) {
             module.hook(getAidsMethod).intercept { chain ->
                 val cardInfo = chain.thisObject ?: return@intercept chain.proceed()
                 val mAid = ReflectUtils.getField(cardInfo, "mAid") as? String
-                if (!listener.isVirtualCard(mAid)) {
+                if (mAid == null || !listener.isVirtualCard(mAid)) {
                     return@intercept chain.proceed()
                 }
-                val realAids = listener.getRealAids(mAid!!)
+                val realAids = listener.getRealAids(mAid)
+                    .map { it.trim().uppercase().trimEnd('*', '#') }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
                 if (realAids.isNotEmpty()) {
                     ArrayList(realAids)
                 } else {

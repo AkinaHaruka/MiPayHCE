@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos4.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.content.Context
 import android.content.Intent
@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
+import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
@@ -13,14 +14,16 @@ import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 
-internal class HyperOs4DaemonHook(private val module: XposedModule) {
-
+internal class HyperOsDaemonHook(
+    private val module: XposedModule,
+    private val symbols: HyperOsSymbols
+) {
     private var activateRecordGetInstance: Method? = null
     private var activateRecordGetAid: Method? = null
     private var activateRecordSave: Method? = null
     private var activateRecordClear: Method? = null
     private var deactivateCurrentMethod: Method? = null
-    private val lastActivatedAidInG3 = ThreadLocal<String?>()
+    private val lastActivatedAidInSync = ThreadLocal<String?>()
 
     fun install(classLoader: ClassLoader, listener: WalletEventListener) {
         resolveActivateRecordMethods(classLoader)
@@ -87,10 +90,11 @@ internal class HyperOs4DaemonHook(private val module: XposedModule) {
                 module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook InternalDaemonService\$b.e4", t)
             }
 
-            // o3(Intent) - AIDL CARD_ACTIVATE
+            // AIDL CARD_ACTIVATE (h3 on HyperOS 3, o3 on HyperOS 4)
+            val activateMethodName = symbols.daemonActivateIntentMethod
             try {
-                val o3 = binderClass.getDeclaredMethod("o3", Intent::class.java)
-                module.hook(o3).intercept { chain ->
+                val activateIntentMethod = binderClass.getDeclaredMethod(activateMethodName, Intent::class.java)
+                module.hook(activateIntentMethod).intercept { chain ->
                     val intent = chain.getArg(0) as? Intent ?: return@intercept chain.proceed()
                     val ctx = getBinderContext(chain.thisObject)
                     intent.setExtrasClassLoader(cardInfoClass.classLoader)
@@ -124,27 +128,38 @@ internal class HyperOs4DaemonHook(private val module: XposedModule) {
                     chain.proceed()
                 }
             } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook InternalDaemonService\$b.o3", t)
+                module.log(
+                    Log.WARN,
+                    MiPayHceModule.TAG,
+                    "Failed to hook InternalDaemonService\$b.$activateMethodName",
+                    t
+                )
             }
 
-            // G3(Intent) - AIDL INIT_SE_CARDS (runs on default card change, NFC toggle, boot, geofence)
+            // AIDL INIT_SE_CARDS (A3 on HyperOS 3, G3 on HyperOS 4)
+            val initSeCardsMethodName = symbols.daemonInitSeCardsMethod
             try {
-                val g3 = binderClass.getDeclaredMethod("G3", Intent::class.java)
-                module.hook(g3).intercept { chain ->
-                    lastActivatedAidInG3.set(null)
+                val initSeCardsMethod = binderClass.getDeclaredMethod(initSeCardsMethodName, Intent::class.java)
+                module.hook(initSeCardsMethod).intercept { chain ->
+                    lastActivatedAidInSync.set(null)
                     try {
                         val result = chain.proceed()
                         val ctx = getBinderContext(chain.thisObject) ?: return@intercept result
                         val activeAid = getActiveRecordAid(ctx)
-                        val alreadyActivated = activeAid != null && lastActivatedAidInG3.get() == activeAid
+                        val alreadyActivated = activeAid != null && lastActivatedAidInSync.get() == activeAid
                         listener.onSystemStateSynced(ctx, activeAid, alreadyActivated)
                         result
                     } finally {
-                        lastActivatedAidInG3.remove()
+                        lastActivatedAidInSync.remove()
                     }
                 }
             } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook InternalDaemonService\$b.G3", t)
+                module.log(
+                    Log.WARN,
+                    MiPayHceModule.TAG,
+                    "Failed to hook InternalDaemonService\$b.$initSeCardsMethodName",
+                    t
+                )
             }
 
             // k4(Context, boolean) - deactivate current card
@@ -210,7 +225,7 @@ internal class HyperOs4DaemonHook(private val module: XposedModule) {
     ): Boolean {
         val ok = listener.onCardActivated(ctx, aid, ActivationMode.PERSISTENT)
         if (ok && ctx != null) {
-            lastActivatedAidInG3.set(aid)
+            lastActivatedAidInSync.set(aid)
             saveActiveRecord(ctx, aid, timeMs)
         }
         return ok
@@ -221,10 +236,13 @@ internal class HyperOs4DaemonHook(private val module: XposedModule) {
             module.log(Log.WARN, MiPayHceModule.TAG, "InternalDaemonService\$b binder is null")
             return null
         }
-        val ref = (ReflectUtils.getField(binder, "a") as? WeakReference<*>)
-            ?: (ReflectUtils.getField(binder, "f11906a") as? WeakReference<*>)
-            ?: (ReflectUtils.getField(binder, "f12145a") as? WeakReference<*>)
-            ?: try {
+        var ref: WeakReference<*>? = null
+        for (fieldName in symbols.daemonBinderContextFields) {
+            ref = ReflectUtils.getField(binder, fieldName) as? WeakReference<*>
+            if (ref != null) break
+        }
+        if (ref == null) {
+            ref = try {
                 binder.javaClass.declaredFields
                     .firstOrNull { WeakReference::class.java.isAssignableFrom(it.type) }
                     ?.let { f ->
@@ -234,6 +252,7 @@ internal class HyperOs4DaemonHook(private val module: XposedModule) {
             } catch (_: Throwable) {
                 null
             }
+        }
         val ctx = ref?.get() as? Context
         if (ctx == null) {
             module.log(Log.WARN, MiPayHceModule.TAG, "Failed to resolve Context from InternalDaemonService\$b")
@@ -254,7 +273,7 @@ internal class HyperOs4DaemonHook(private val module: XposedModule) {
     private fun saveActiveRecord(context: Context, aid: String, timeMs: Long) {
         try {
             val record = activateRecordGetInstance?.invoke(null, context) ?: return
-            activateRecordSave?.invoke(record, aid, HyperOs4SyntheticCardFactory.CARD_TYPE_MIFARE, timeMs)
+            activateRecordSave?.invoke(record, aid, HyperOsSyntheticCardFactory.CARD_TYPE_MIFARE, timeMs)
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "Failed to save ActivateRecord for $aid", t)
         }

@@ -1,14 +1,17 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos3.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.content.Context
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
+import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import io.github.libxposed.api.XposedModule
 
-internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
-
+internal class HyperOsOrphanCleaner(
+    private val module: XposedModule,
+    private val symbols: HyperOsSymbols
+) {
     fun cleanup(
         classLoader: ClassLoader,
         context: Context,
@@ -33,7 +36,7 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
             val fenceMapObj = loadMethod.invoke(null, context) ?: return
 
             val mapField = fenceMapClass.declaredFields.firstOrNull { f ->
-                f.name == "a" || f.name == "f11289a" || Map::class.java.isAssignableFrom(f.type)
+                f.name in symbols.geofenceMapFields || Map::class.java.isAssignableFrom(f.type)
             }?.apply { isAccessible = true } ?: return
 
             val rawMap = mapField.get(fenceMapObj) as? Map<*, *> ?: return
@@ -102,10 +105,10 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
     ) {
         var needInitSeCards = false
         try {
-            val r2Class = classLoader.loadClass("com.miui.tsmclient.util.r2")
+            val prefClass = classLoader.loadClass(symbols.prefUtilClass)
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
 
-            val getRfData = r2Class.getDeclaredMethod("h", Context::class.java, Boolean::class.javaPrimitiveType)
+            val getRfData = prefClass.getDeclaredMethod("h", Context::class.java, Boolean::class.javaPrimitiveType)
                 .apply { isAccessible = true }
             val rfData = getRfData.invoke(null, context, false)
             val defaultAid = rfData?.javaClass?.getDeclaredMethod("getAid")
@@ -113,7 +116,7 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
                 ?.invoke(rfData) as? String
 
             if (defaultAid != null && isDisabledOrDeleted(defaultAid)) {
-                val saveRfData = r2Class.getDeclaredMethod(
+                val saveRfData = prefClass.getDeclaredMethod(
                     "v",
                     Context::class.java,
                     cardInfoClass,
@@ -124,7 +127,7 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
                 needInitSeCards = true
             }
 
-            val getString = r2Class.getDeclaredMethod(
+            val getString = prefClass.getDeclaredMethod(
                 "j",
                 Context::class.java,
                 String::class.java,
@@ -132,7 +135,7 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
             ).apply { isAccessible = true }
             val quickAid = getString.invoke(null, context, "key_rf_intelligent_quick_card_aid", null) as? String
             if (quickAid != null && isDisabledOrDeleted(quickAid)) {
-                val removeKey = r2Class.getDeclaredMethod("t", Context::class.java, String::class.java)
+                val removeKey = prefClass.getDeclaredMethod("t", Context::class.java, String::class.java)
                     .apply { isAccessible = true }
                 removeKey.invoke(null, context, "key_rf_intelligent_quick_card_aid")
                 module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared quick pick card pref: $quickAid")
@@ -153,7 +156,11 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
             if (activeAid != null && isDisabledOrDeleted(activeAid)) {
                 recordClass.getDeclaredMethod("c").apply { isAccessible = true }.invoke(record)
                 listener.onCardDeactivated(context, activeAid, ActivationMode.PERSISTENT)
-                module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared ActivateRecord & released default HCE routing: $activeAid")
+                module.log(
+                    Log.INFO,
+                    MiPayHceModule.TAG,
+                    "GC cleared ActivateRecord & released default HCE routing: $activeAid"
+                )
                 needInitSeCards = true
             }
         } catch (t: Throwable) {
@@ -166,7 +173,11 @@ internal class HyperOs3OrphanCleaner(private val module: XposedModule) {
                 val initMethod = daemonClass.getDeclaredMethod("i", Context::class.java)
                     .apply { isAccessible = true }
                 initMethod.invoke(null, context)
-                module.log(Log.INFO, MiPayHceModule.TAG, "GC triggered INIT_SE_CARDS after HCE card removal/disable")
+                module.log(
+                    Log.INFO,
+                    MiPayHceModule.TAG,
+                    "GC triggered INIT_SE_CARDS after HCE card removal/disable"
+                )
             } catch (t: Throwable) {
                 module.log(Log.WARN, MiPayHceModule.TAG, "GC failed to trigger INIT_SE_CARDS", t)
             }

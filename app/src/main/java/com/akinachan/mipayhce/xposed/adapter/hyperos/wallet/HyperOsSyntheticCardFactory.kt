@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos4.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
@@ -6,7 +6,7 @@ import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.core.port.VirtualCardDescriptor
 import io.github.libxposed.api.XposedModule
 
-internal object HyperOs4SyntheticCardFactory {
+internal object HyperOsSyntheticCardFactory {
 
     const val CARD_TYPE_MIFARE = "MIFARE_ENTRANCE"
     const val CARD_GROUP_MIFARE = 3

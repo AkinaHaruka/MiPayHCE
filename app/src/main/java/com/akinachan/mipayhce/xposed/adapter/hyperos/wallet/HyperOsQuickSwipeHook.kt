@@ -1,4 +1,4 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos3.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.app.Activity
 import android.content.Context
@@ -7,6 +7,7 @@ import android.graphics.drawable.Icon
 import android.util.Log
 import android.view.View
 import com.akinachan.mipayhce.xposed.MiPayHceModule
+import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
@@ -14,9 +15,10 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-internal class HyperOs3QuickSwipeHook(
+internal class HyperOsQuickSwipeHook(
     private val module: XposedModule,
-    private val renderer: HyperOs3SlideViewRenderer
+    private val symbols: HyperOsSymbols,
+    private val renderer: HyperOsSlideViewRenderer
 ) {
     fun install(classLoader: ClassLoader, listener: WalletEventListener) {
         hookSlideViewRender(classLoader, listener)
@@ -38,16 +40,14 @@ internal class HyperOs3QuickSwipeHook(
             module.hook(method).intercept { chain ->
                 val cardInfo = chain.getArg(0)
                 val aid = cardInfo?.let { ReflectUtils.getField(it, "mAid") as? String }
-                if (!listener.isVirtualCard(aid)) {
+                if (aid == null || !listener.isVirtualCard(aid)) {
                     return@intercept chain.proceed()
                 }
                 val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                val descriptor = listener.findVirtualCard(view.context, aid!!)
-                    ?: return@intercept chain.proceed()
-                val rawBitmap = listener.loadCardCover(view.context, aid)
-                    ?: return@intercept chain.proceed()
-
-                renderer.renderSlideView(view, descriptor.displayName, rawBitmap)
+                val ctx = view.context
+                val card = listener.findVirtualCard(ctx, aid) ?: return@intercept chain.proceed()
+                val bitmap = listener.loadCardCover(ctx, aid) ?: return@intercept chain.proceed()
+                renderer.renderSlideView(view, card.displayName, bitmap)
                 null
             }
         } catch (t: Throwable) {
@@ -56,22 +56,26 @@ internal class HyperOs3QuickSwipeHook(
     }
 
     private fun hookSettingsPreferenceIcons(classLoader: ClassLoader, listener: WalletEventListener) {
-        val preferenceClasses = listOf(
-            "com.miui.tsmclient.ui.widget.ServerIconRadioButtonPreference",
-            "com.miui.tsmclient.ui.widget.ExtendTextPreference"
+        val preferenceTargets = listOf(
+            "com.miui.tsmclient.ui.widget.ServerIconRadioButtonPreference" to "f1",
+            "com.miui.tsmclient.ui.widget.ExtendTextPreference" to symbols.extendTextPrefIconMethod
         )
-        for (className in preferenceClasses) {
+        for ((className, methodName) in preferenceTargets) {
             try {
                 val prefClass = classLoader.loadClass(className)
-                val f1Method = prefClass.getDeclaredMethod("f1", String::class.java, Int::class.javaPrimitiveType)
+                val loadIconMethod = prefClass.getDeclaredMethod(
+                    methodName,
+                    String::class.java,
+                    Int::class.javaPrimitiveType
+                )
                 val getContextMethod = findPreferenceMethod(prefClass, "n", emptyArray())
                     ?: findPreferenceMethod(prefClass, "getContext", emptyArray())
                 val setIconMethod = findPreferenceMethod(prefClass, "C0", arrayOf(Drawable::class.java))
                     ?: findPreferenceMethod(prefClass, "setIcon", arrayOf(Drawable::class.java))
 
-                module.hook(f1Method).intercept { chain ->
+                module.hook(loadIconMethod).intercept { chain ->
                     val aid = chain.getArg(0) as? String
-                    if (!listener.isVirtualCard(aid)) {
+                    if (aid == null || !listener.isVirtualCard(aid)) {
                         return@intercept chain.proceed()
                     }
                     val pref = chain.thisObject ?: return@intercept chain.proceed()
@@ -81,7 +85,7 @@ internal class HyperOs3QuickSwipeHook(
                         null
                     } ?: return@intercept chain.proceed()
 
-                    val rawBitmap = listener.loadCardCover(ctx, aid!!)
+                    val rawBitmap = listener.loadCardCover(ctx, aid)
                         ?: return@intercept chain.proceed()
                     val drawable = renderer.createSettingsIconDrawable(ctx, rawBitmap)
                     try {
@@ -99,8 +103,8 @@ internal class HyperOs3QuickSwipeHook(
 
     private fun hookSimpleSwipeNotificationIcon(classLoader: ClassLoader, listener: WalletEventListener) {
         try {
-            val utilClass = classLoader.loadClass("com.miui.tsmclient.util.f3")
-            val callbackClass = classLoader.loadClass("com.miui.tsmclient.util.f3\$c")
+            val utilClass = classLoader.loadClass(symbols.simpleSwipeUtilClass)
+            val callbackClass = classLoader.loadClass("${symbols.simpleSwipeUtilClass}\$c")
             val onSuccessMethod = callbackClass.getDeclaredMethod("c", Icon::class.java)
                 .apply { isAccessible = true }
 
@@ -114,10 +118,10 @@ internal class HyperOs3QuickSwipeHook(
                 val ctx = chain.getArg(0) as? Context
                 val aid = chain.getArg(1) as? String
                 val callback = chain.getArg(2)
-                if (!listener.isVirtualCard(aid) || ctx == null || callback == null) {
+                if (aid == null || !listener.isVirtualCard(aid) || ctx == null || callback == null) {
                     return@intercept chain.proceed()
                 }
-                val rawBitmap = listener.loadCardCover(ctx, aid!!)
+                val rawBitmap = listener.loadCardCover(ctx, aid)
                     ?: return@intercept chain.proceed()
                 val icon = renderer.createNotificationIcon(ctx, rawBitmap)
                 try {
@@ -151,44 +155,46 @@ internal class HyperOs3QuickSwipeHook(
 
     private fun hookCardRequiresFingerprint(classLoader: ClassLoader, listener: WalletEventListener) {
         try {
-            val fragmentClass = classLoader.loadClass("k7.n0")
+            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
             val method = try {
-                fragmentClass.getDeclaredMethod("E7")
+                fragmentClass.getDeclaredMethod(symbols.requiresFingerprintMethod)
             } catch (_: NoSuchMethodException) {
                 return
             }
 
             module.hook(method).intercept { chain ->
                 val fragmentObj = chain.thisObject ?: return@intercept chain.proceed()
-                val stackItem = ReflectUtils.getField(fragmentObj, "H0") ?: return@intercept chain.proceed()
-                val cardInfo = try {
-                    stackItem.javaClass.getDeclaredMethod("a").apply { isAccessible = true }.invoke(stackItem)
-                } catch (_: Throwable) {
-                    ReflectUtils.getField(stackItem, "f14164a")
-                } ?: return@intercept chain.proceed()
+                val stackItem = ReflectUtils.getField(fragmentObj, symbols.activeStackItemField)
+                    ?: return@intercept chain.proceed()
+                val cardInfo = extractCardInfo(stackItem) ?: return@intercept chain.proceed()
 
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
-                if (!listener.isVirtualCard(aid)) {
+                if (aid == null || !listener.isVirtualCard(aid)) {
                     return@intercept chain.proceed()
                 }
 
-                val needFp = listener.shouldRequireAuth(getFragmentContext(fragmentObj), aid!!)
+                val needFp = listener.shouldRequireAuth(getFragmentContext(fragmentObj), aid)
                     ?: return@intercept chain.proceed()
                 ReflectUtils.setField(cardInfo, "mIsSecure", needFp)
                 ReflectUtils.setField(cardInfo, "mFingerAuthFlag", if (needFp) 0 else 1)
                 needFp
             }
         } catch (t: Throwable) {
-            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SwitchCardFragment.E7()", t)
+            module.log(
+                Log.ERROR,
+                MiPayHceModule.TAG,
+                "Failed to hook SwitchCardFragment.${symbols.requiresFingerprintMethod}()",
+                t
+            )
         }
     }
 
     private fun hookCardActivation(classLoader: ClassLoader, listener: WalletEventListener) {
         try {
-            val fragmentClass = classLoader.loadClass("k7.n0")
+            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
             val activateMethod = try {
-                fragmentClass.getDeclaredMethod("Z6", cardInfoClass)
+                fragmentClass.getDeclaredMethod(symbols.activateCardMethod, cardInfoClass)
             } catch (_: NoSuchMethodException) {
                 fragmentClass.declaredMethods.firstOrNull { m ->
                     Modifier.isPrivate(m.modifiers) &&
@@ -203,8 +209,8 @@ internal class HyperOs3QuickSwipeHook(
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
                 val context = getFragmentContext(chain.thisObject)
 
-                if (listener.isVirtualCard(aid)) {
-                    if (listener.onCardActivated(context, aid!!, ActivationMode.TRANSIENT)) {
+                if (aid != null && listener.isVirtualCard(aid)) {
+                    if (listener.onCardActivated(context, aid, ActivationMode.TRANSIENT)) {
                         return@intercept null
                     }
                 }
@@ -237,7 +243,11 @@ internal class HyperOs3QuickSwipeHook(
             for (name in listOf("onPause", "onDestroy")) {
                 try {
                     module.hook(activityClass.getDeclaredMethod(name)).intercept { chain ->
-                        listener.onCardDeactivated(chain.thisObject as? Activity, null, ActivationMode.TRANSIENT)
+                        listener.onCardDeactivated(
+                            chain.thisObject as? Activity,
+                            null,
+                            ActivationMode.TRANSIENT
+                        )
                         chain.proceed()
                     }
                 } catch (_: NoSuchMethodException) {
@@ -246,6 +256,19 @@ internal class HyperOs3QuickSwipeHook(
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook DoubleClickActivity lifecycle", t)
         }
+    }
+
+    private fun extractCardInfo(stackItem: Any): Any? {
+        try {
+            stackItem.javaClass.getDeclaredMethod("a").apply { isAccessible = true }.invoke(stackItem)?.let {
+                return it
+            }
+        } catch (_: Throwable) {
+        }
+        for (fieldName in symbols.stackItemCardFields) {
+            ReflectUtils.getField(stackItem, fieldName)?.let { return it }
+        }
+        return null
     }
 
     private fun findPreferenceMethod(cls: Class<*>, name: String, params: Array<Class<*>>): Method? {

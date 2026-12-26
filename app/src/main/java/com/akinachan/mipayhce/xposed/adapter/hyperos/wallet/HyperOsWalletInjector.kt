@@ -1,10 +1,12 @@
-package com.akinachan.mipayhce.xposed.adapter.hyperos4.wallet
+package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
+import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.wallet.kit.HyperOsKitUiHook
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.BalanceOverlayData
 import com.akinachan.mipayhce.xposed.core.port.TransactionResultData
@@ -12,7 +14,10 @@ import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import com.akinachan.mipayhce.xposed.core.port.WalletInjectionPort
 import io.github.libxposed.api.XposedModule
 
-class HyperOs4WalletInjector(private val module: XposedModule) : WalletInjectionPort {
+internal class HyperOsWalletInjector(
+    private val module: XposedModule,
+    private val symbols: HyperOsSymbols
+) : WalletInjectionPort {
 
     @Volatile
     private var hostClassLoader: ClassLoader? = null
@@ -21,16 +26,17 @@ class HyperOs4WalletInjector(private val module: XposedModule) : WalletInjection
     private var eventListener: WalletEventListener? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val slideViewRenderer = HyperOs4SlideViewRenderer()
-    private val cardManagerHook = HyperOs4CardManagerHook(module)
-    private val daemonHook = HyperOs4DaemonHook(module)
-    private val quickSwipeHook = HyperOs4QuickSwipeHook(module, slideViewRenderer)
-    private val orphanCleaner = HyperOs4OrphanCleaner(module)
-    private val kitUiHook = HyperOs4KitUiHook(module)
+    private val slideViewRenderer = HyperOsSlideViewRenderer()
+    private val cardManagerHook = HyperOsCardManagerHook(module)
+    private val daemonHook = HyperOsDaemonHook(module, symbols)
+    private val quickSwipeHook = HyperOsQuickSwipeHook(module, symbols, slideViewRenderer)
+    private val orphanCleaner = HyperOsOrphanCleaner(module, symbols)
+    private val kitUiHook = HyperOsKitUiHook(module, symbols)
 
     override fun install(classLoader: ClassLoader, listener: WalletEventListener) {
         hostClassLoader = classLoader
         eventListener = listener
+        module.log(Log.INFO, MiPayHceModule.TAG, "Installing HyperOS wallet hooks (branch=${symbols.branchName})")
         cardManagerHook.install(classLoader, listener)
         daemonHook.install(classLoader, listener)
         quickSwipeHook.install(classLoader, listener)
@@ -70,15 +76,15 @@ class HyperOs4WalletInjector(private val module: XposedModule) : WalletInjection
     }
 
     override fun updateCardBalanceUi(cardId: String, overlay: BalanceOverlayData?) {
-        kitUiHook.onBalanceUpdated(cardId)
+        kitUiHook.updateCardBalanceUi(cardId, overlay)
     }
 
     override fun syncBalanceOverlaysUi(overlays: Map<String, BalanceOverlayData>) {
-        kitUiHook.onBalanceUpdated(null)
+        kitUiHook.syncBalanceOverlaysUi(overlays)
     }
 
     override fun showTransactionResultUi(result: TransactionResultData): Boolean {
-        return kitUiHook.showTransactionResult(result)
+        return kitUiHook.showTransactionResultUi(result)
     }
 
     companion object {
