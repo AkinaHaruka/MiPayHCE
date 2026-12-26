@@ -111,4 +111,34 @@
     <string name="msg_enhanced_already_added">「%1$s」已以扩展能力添加</string>
     <string name="msg_enhanced_removed">已移除扩展服务「%1$s」</string>
     <string name="msg_enhanced_refreshed">已刷新扩展服务卡片</string>
+
+    <!-- MiPayHCEKit Modules -->
+    <string name="tab_modules">模块</string>
+    <string name="settings_kit_version_label">MiPayHCEKit 协议支持版本</string>
+    <string name="settings_kit_version_value">%1$s（最小 %2$d，最大 %3$d）</string>
+    <string name="modules_search_placeholder">搜索模块、应用或包名</string>
+    <string name="modules_scanning">正在扫描 Kit 模块…</string>
+    <string name="modules_empty_title">未发现已安装的 Kit 模块</string>
+    <string name="modules_empty_desc">安装支持 MiPayHCEKit 的第三方模块应用后，可在此启用并为其授权对应的 HCE 服务作用域。</string>
+    <string name="modules_found_count">共扫描到 %1$d 个 Kit 模块</string>
+    <string name="badge_kit_version">Kit v%1$d</string>
+    <string name="badge_kit_incompatible">Kit · 不兼容 (v%1$d)</string>
+    <string name="badge_kit_unavailable">Kit · 不兼容</string>
+    <string name="kit_scope_mode_static">静态作用域</string>
+    <string name="kit_scope_mode_recommended">推荐作用域</string>
+    <string name="kit_scope_mode_unrestricted">自由作用域</string>
+    <string name="kit_scope_row_title">HCE 服务作用域</string>
+    <string name="kit_scope_selected_none">未选择任何 HCE 服务</string>
+    <string name="kit_scope_selected_count">已授权 %1$d 个 HCE 服务</string>
+    <string name="kit_scope_sheet_title">配置 HCE 服务作用域</string>
+    <string name="kit_scope_static_banner">该模块使用静态作用域，仅允许授权其声明的 HCE 服务。</string>
+    <string name="kit_scope_recommended_banner">已将模块推荐的 HCE 服务置顶显示，您也可以自由勾选其他任意 HCE 服务。</string>
+    <string name="kit_scope_unrestricted_banner">该模块未限制作用域，您可以自由搜索并勾选要授权的 HCE 服务。</string>
+    <string name="kit_scope_select_recommended">一键全选推荐服务</string>
+    <string name="kit_scope_badge_recommended">推荐</string>
+    <string name="kit_scope_badge_not_in_mipay">未添加到 MiPay</string>
+    <string name="kit_scope_not_installed_section">已声明但未安装</string>
+    <string name="kit_scope_badge_not_installed">未安装</string>
+    <string name="kit_scope_empty_static">设备中暂无匹配该模块静态作用域声明的 HCE 服务。</string>
+    <string name="kit_scope_empty_none">尚未向 MiPay 添加任何 HCE 服务。</string>
 </resources>

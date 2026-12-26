@@ -111,4 +111,34 @@
     <string name="msg_enhanced_already_added">\"%1$s\" is already added in extended mode</string>
     <string name="msg_enhanced_removed">Removed extended service \"%1$s\"</string>
     <string name="msg_enhanced_refreshed">Refreshed extended service cards</string>
+
+    <!-- MiPayHCEKit Modules -->
+    <string name="tab_modules">Modules</string>
+    <string name="settings_kit_version_label">MiPayHCEKit Protocol Version</string>
+    <string name="settings_kit_version_value">%1$s (min=%2$d, max=%3$d)</string>
+    <string name="modules_search_placeholder">Search module, app, or package</string>
+    <string name="modules_scanning">Scanning Kit modules…</string>
+    <string name="modules_empty_title">No Kit modules installed</string>
+    <string name="modules_empty_desc">Install third-party apps that implement MiPayHCEKit to enable them and authorize their HCE service scopes.</string>
+    <string name="modules_found_count">Found %1$d Kit module(s)</string>
+    <string name="badge_kit_version">Kit v%1$d</string>
+    <string name="badge_kit_incompatible">Kit · Unsupported (v%1$d)</string>
+    <string name="badge_kit_unavailable">Kit · Unsupported</string>
+    <string name="kit_scope_mode_static">Static scope</string>
+    <string name="kit_scope_mode_recommended">Recommended scope</string>
+    <string name="kit_scope_mode_unrestricted">Unrestricted scope</string>
+    <string name="kit_scope_row_title">HCE service scope</string>
+    <string name="kit_scope_selected_none">No HCE services selected</string>
+    <string name="kit_scope_selected_count">%1$d HCE service(s) authorized</string>
+    <string name="kit_scope_sheet_title">Configure HCE scope</string>
+    <string name="kit_scope_static_banner">This module uses a static scope and can only be authorized for the HCE services it declared.</string>
+    <string name="kit_scope_recommended_banner">Recommended HCE services are listed first, and you can also freely authorize any other HCE service.</string>
+    <string name="kit_scope_unrestricted_banner">This module has no preset scope restrictions. Search and authorize any HCE service.</string>
+    <string name="kit_scope_select_recommended">Select all recommended</string>
+    <string name="kit_scope_badge_recommended">Recommended</string>
+    <string name="kit_scope_badge_not_in_mipay">Not in MiPay</string>
+    <string name="kit_scope_not_installed_section">Declared but not installed</string>
+    <string name="kit_scope_badge_not_installed">Not installed</string>
+    <string name="kit_scope_empty_static">No installed HCE services match this module\'s declared static scope.</string>
+    <string name="kit_scope_empty_none">No HCE services added to MiPay yet.</string>
 </resources>

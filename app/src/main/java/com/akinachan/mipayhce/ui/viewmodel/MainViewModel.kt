@@ -15,6 +15,8 @@ import com.akinachan.mipayhce.data.model.UidProfile
 import com.akinachan.mipayhce.data.scanner.HceScanner
 import com.akinachan.mipayhce.enhance.EnhanceCard
 import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
+import com.akinachan.mipayhce.kit.KitModuleConfig
+import com.akinachan.mipayhce.kit.KitModuleInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,17 +59,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val enhancedController = EnhancedServiceController(appContext, viewModelScope) {
         _snackbarMessage.value = it
     }
+    private val kitModuleController = KitModuleController(appContext, viewModelScope) {
+        _snackbarMessage.value = it
+    }
 
     val editorState: StateFlow<EditorState?> = editorController.editorState
     val enhancedServices: StateFlow<List<EnhancedHceServiceConfig>> = enhancedController.enhancedServices
     val enhancedCardsByService: StateFlow<Map<String, List<EnhanceCard>>> = enhancedController.enhancedCardsByService
     val enhancedCoverBitmaps: StateFlow<Map<String, Bitmap>> = enhancedController.enhancedCoverBitmaps
+    val kitModules: StateFlow<List<KitModuleInfo>> = kitModuleController.modules
+    val kitModuleConfigs: StateFlow<Map<String, KitModuleConfig>> = kitModuleController.moduleConfigs
+    val isScanningKitModules: StateFlow<Boolean> = kitModuleController.isScanningModules
 
     init {
         _requireFpWhenLocked.value = XposedServiceBridge.loadRequireFpWhenLocked(appContext)
         _forcedFpServices.value = XposedServiceBridge.loadForcedFpServices(appContext)
         loadSavedCards()
         enhancedController.loadSaved()
+        kitModuleController.loadSaved()
         scanServices()
     }
 
@@ -99,6 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanServices() {
+        kitModuleController.scanModules()
         if (_isScanning.value) return
         viewModelScope.launch {
             _isScanning.value = true
@@ -110,6 +120,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             enhancedController.backfillMetadata(found)
             _isScanning.value = false
         }
+    }
+
+    fun scanKitModules() = kitModuleController.scanModules()
+
+    fun toggleKitModuleEnabled(module: KitModuleInfo, enabled: Boolean) {
+        kitModuleController.toggleModuleEnabled(module, enabled, availableKitScopeServiceKeys())
+    }
+
+    fun toggleKitModuleServiceScope(module: KitModuleInfo, serviceKey: String, selected: Boolean) {
+        kitModuleController.toggleModuleServiceScope(module, serviceKey, selected)
+    }
+
+    fun selectRecommendedKitScopes(module: KitModuleInfo) {
+        kitModuleController.selectRecommendedScopes(module, availableKitScopeServiceKeys())
+    }
+
+    private fun availableKitScopeServiceKeys(): List<String> {
+        val keys = LinkedHashSet<String>()
+        _cards.value.forEach { keys.add(it.serviceKey) }
+        enhancedServices.value.forEach { keys.add(it.serviceKey) }
+        _services.value.forEach { keys.add(it.uniqueKey) }
+        return keys.toList()
     }
 
     private suspend fun backfillUnlockFlags(found: List<HceServiceInfo>) {

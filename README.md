@@ -42,6 +42,7 @@ For the Extended HCE Protocol, technical internals, and building from source, se
 - User guide: [mipayhce.akinachan.com/en/user/getting-started](https://mipayhce.akinachan.com/en/user/getting-started)
 - Developer overview: [mipayhce.akinachan.com/en/dev/overview](https://mipayhce.akinachan.com/en/dev/overview)
 - Enhance Protocol (v2): [mipayhce.akinachan.com/en/dev/enhance-protocol](https://mipayhce.akinachan.com/en/dev/enhance-protocol)
+- MiPayHCEKit (v1): [mipayhce.akinachan.com/en/dev/mipayhce-kit](https://mipayhce.akinachan.com/en/dev/mipayhce-kit)
 - Technical notes and building: [mipayhce.akinachan.com/en/dev/technical-notes](https://mipayhce.akinachan.com/en/dev/technical-notes)
 - Hook reference: [mipayhce.akinachan.com/en/dev/hook-reference](https://mipayhce.akinachan.com/en/dev/hook-reference)
 - Reference sample project: [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)

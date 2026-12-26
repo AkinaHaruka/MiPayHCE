@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
+import com.akinachan.mipayhce.xposed.common.kit.nfc.KitRuntimeHub
 import com.akinachan.mipayhce.xposed.common.nfc.forward.HceApduForwarder
 import com.akinachan.mipayhce.xposed.common.nfc.state.ActiveHceTarget
 import com.akinachan.mipayhce.xposed.common.nfc.state.NfcTargetStateManager
@@ -17,13 +18,17 @@ internal class HostEmulationHook(
     private val module: XposedModule,
     private val contextProvider: () -> Context?,
     private val stateManager: NfcTargetStateManager,
-    private val sendResponseToNfcc: (ByteArray) -> Unit
+    private val sendResponseToNfcc: (ByteArray) -> Unit,
+    private val kitHub: KitRuntimeHub? = null
 ) {
     @Volatile
     private var forwarder: HceApduForwarder? = null
 
     @Volatile
     private var sessionIntercepted: Boolean = false
+
+    @Volatile
+    private var activeRfTarget: ActiveHceTarget? = null
 
     @Volatile
     private var lastRfOnSentMs: Long = 0L
@@ -49,18 +54,21 @@ internal class HostEmulationHook(
                     val target = stateManager.currentValidTarget()
                     if (target != null) {
                         sessionIntercepted = true
+                        activeRfTarget = target
                         val defaultOnly = stateManager.isDefaultOnlyActive()
                         module.log(
                             Log.INFO,
                             MiPayHceModule.TAG,
                             "HCE activated -> ${target.cardName} (defaultOnly=$defaultOnly)"
                         )
+                        kitHub?.onCardActived(target.syntheticAid, target.serviceKey)
                         ensureForwarder(target).prepareBind()
                         if (defaultOnly) {
                             triggerTsmRfOnEvent()
                         }
                     } else {
                         sessionIntercepted = false
+                        activeRfTarget = null
                     }
                     chain.proceed()
                 }
@@ -77,6 +85,16 @@ internal class HostEmulationHook(
                     sessionIntercepted = true
                     module.log(Log.INFO, MiPayHceModule.TAG, "HCE APDU -> ${target.cardName}, len=${apdu.size}")
                     ensureForwarder(target).forwardApdu(apdu)
+                    val prevRfTarget = activeRfTarget
+                    if (prevRfTarget == null) {
+                        activeRfTarget = target
+                        kitHub?.onCardActived(target.syntheticAid, target.serviceKey)
+                    } else if (prevRfTarget.syntheticAid != target.syntheticAid) {
+                        activeRfTarget = target
+                        kitHub?.onCardDeactived(prevRfTarget.syntheticAid, prevRfTarget.serviceKey)
+                        kitHub?.onCardActived(target.syntheticAid, target.serviceKey)
+                    }
+                    kitHub?.onPhoneReceivedApdu(target.syntheticAid, target.serviceKey, apdu)
                     null
                 }
             }
@@ -88,7 +106,12 @@ internal class HostEmulationHook(
                     if (sessionIntercepted) {
                         module.log(Log.INFO, MiPayHceModule.TAG, "HCE deactivated")
                         forwarder?.onDeactivated()
+                        val rfTarget = activeRfTarget
+                        activeRfTarget = null
                         sessionIntercepted = false
+                        if (rfTarget != null) {
+                            kitHub?.onCardDeactived(rfTarget.syntheticAid, rfTarget.serviceKey)
+                        }
                     }
                     flushPendingRoutingAction("rf_deactivated")
                     chain.proceed()
@@ -118,7 +141,13 @@ internal class HostEmulationHook(
     }
 
     fun resetSession() {
+        val wasIntercepted = sessionIntercepted
+        val rfTarget = activeRfTarget
         sessionIntercepted = false
+        activeRfTarget = null
+        if (wasIntercepted && rfTarget != null) {
+            kitHub?.onCardDeactived(rfTarget.syntheticAid, rfTarget.serviceKey)
+        }
         forwarder?.unbind()
         forwarder = null
     }
@@ -146,7 +175,15 @@ internal class HostEmulationHook(
         }
         existing?.unbind()
         val ctx = contextProvider() ?: throw IllegalStateException("NfcService context not yet captured")
-        return HceApduForwarder(module, ctx, target, sendResponseToNfcc).also { forwarder = it }
+        return HceApduForwarder(
+            module = module,
+            context = ctx,
+            target = target,
+            onResponse = sendResponseToNfcc,
+            onApduResponseSent = { response ->
+                kitHub?.onPhoneSentApdu(target.syntheticAid, target.serviceKey, response)
+            }
+        ).also { forwarder = it }
     }
 
     private fun triggerTsmRfOnEvent() {

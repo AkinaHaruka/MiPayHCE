@@ -1,0 +1,216 @@
+name: Publish MiPayHCEKit SDK
+
+on:
+  push:
+    tags:
+      - 'kit-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SDK version to publish (e.g. 1.0.0)'
+        required: true
+        type: string
+      publishing_type:
+        description: 'Central Portal publishing type'
+        required: false
+        default: 'AUTOMATIC'
+        type: choice
+        options:
+          - AUTOMATIC
+          - USER_MANAGED
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Resolve Version & Validate Secrets
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISHING_TYPE: ${{ inputs.publishing_type }}
+          REF_NAME: ${{ github.ref_name }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_GPG_KEY: ${{ secrets.SIGNING_GPG_KEY }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SDK_VERSION="$(echo "$INPUT_VERSION" | xargs)"
+            PUBLISHING_TYPE="${INPUT_PUBLISHING_TYPE:-AUTOMATIC}"
+          else
+            SDK_VERSION="${REF_NAME#kit-v}"
+            PUBLISHING_TYPE="AUTOMATIC"
+          fi
+
+          if [ -z "$SDK_VERSION" ]; then
+            echo "::error::Resolved SDK version is empty (tag/input: '$REF_NAME' / '$INPUT_VERSION')."
+            exit 1
+          fi
+
+          if [[ "$SDK_VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::Maven Central Portal release upload does not accept SNAPSHOT versions: '$SDK_VERSION'."
+            exit 1
+          fi
+
+          MISSING=""
+          [ -z "$MAVEN_CENTRAL_USERNAME" ] && MISSING="${MISSING} MAVEN_CENTRAL_USERNAME"
+          [ -z "$MAVEN_CENTRAL_PASSWORD" ] && MISSING="${MISSING} MAVEN_CENTRAL_PASSWORD"
+          [ -z "$SIGNING_GPG_KEY" ] && MISSING="${MISSING} SIGNING_GPG_KEY"
+
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Secrets:${MISSING}"
+            exit 1
+          fi
+
+          echo "Publishing com.akinachan:mipayhcekit:${SDK_VERSION} (publishingType=${PUBLISHING_TYPE})"
+          {
+            echo "version=${SDK_VERSION}"
+            echo "publishing_type=${PUBLISHING_TYPE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build & Sign Maven Central Bundle
+        env:
+          CI_REQUIRE_SIGNING: 'true'
+          SIGNING_GPG_KEY: ${{ secrets.SIGNING_GPG_KEY }}
+          SIGNING_GPG_PASSWORD: ${{ secrets.SIGNING_GPG_PASSWORD }}
+          SIGNING_GPG_KEY_ID: ${{ secrets.SIGNING_GPG_KEY_ID }}
+        run: |
+          ./gradlew :MiPayHCEKit:zipCentralPortalBundle \
+            -Pmipayhcekit.version="${{ steps.meta.outputs.version }}" \
+            --no-daemon
+
+      - name: Verify Bundle Contents
+        env:
+          SDK_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          BUNDLE_PATH="MiPayHCEKit/build/distributions/mipayhcekit-${SDK_VERSION}-bundle.zip"
+          if [ ! -f "$BUNDLE_PATH" ]; then
+            echo "::error::Bundle zip not found at $BUNDLE_PATH"
+            exit 1
+          fi
+
+          ENTRIES="$(unzip -Z1 "$BUNDLE_PATH")"
+          echo "=== Bundle entries ==="
+          echo "$ENTRIES"
+          echo "======================"
+
+          BASE="com/akinachan/mipayhcekit/${SDK_VERSION}/mipayhcekit-${SDK_VERSION}"
+          REQUIRED=(
+            "${BASE}.aar"
+            "${BASE}.aar.asc"
+            "${BASE}.aar.md5"
+            "${BASE}.aar.sha1"
+            "${BASE}.pom"
+            "${BASE}.pom.asc"
+            "${BASE}-sources.jar"
+            "${BASE}-javadoc.jar"
+          )
+
+          for entry in "${REQUIRED[@]}"; do
+            if ! echo "$ENTRIES" | grep -Fxq "$entry"; then
+              echo "::error::Missing required bundle entry: $entry"
+              exit 1
+            fi
+          done
+
+          if echo "$ENTRIES" | grep -q "maven-metadata.xml"; then
+            echo "::error::Bundle must not contain maven-metadata.xml files."
+            exit 1
+          fi
+
+          echo "Bundle verification passed."
+
+      - name: Upload Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mipayhcekit-${{ steps.meta.outputs.version }}-bundle
+          path: MiPayHCEKit/build/distributions/mipayhcekit-${{ steps.meta.outputs.version }}-bundle.zip
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload to Sonatype Central Portal & Poll Status
+        env:
+          SDK_VERSION: ${{ steps.meta.outputs.version }}
+          PUBLISHING_TYPE: ${{ steps.meta.outputs.publishing_type }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          BUNDLE_PATH="MiPayHCEKit/build/distributions/mipayhcekit-${SDK_VERSION}-bundle.zip"
+          AUTH_TOKEN="$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 | tr -d '\n')"
+          DEPLOYMENT_NAME="com.akinachan:mipayhcekit:${SDK_VERSION}"
+
+          UPLOAD_URL="https://central.sonatype.com/api/v1/publisher/upload?name=${DEPLOYMENT_NAME}&publishingType=${PUBLISHING_TYPE}"
+          DEPLOYMENT_ID="$(curl --silent --show-error --fail-with-body \
+            -X POST \
+            -H "Authorization: Bearer ${AUTH_TOKEN}" \
+            -F "bundle=@${BUNDLE_PATH}" \
+            "$UPLOAD_URL")"
+
+          DEPLOYMENT_ID="$(echo "$DEPLOYMENT_ID" | tr -d '[:space:]')"
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::error::Central Portal did not return a deployment ID."
+            exit 1
+          fi
+          echo "Uploaded bundle. Deployment ID: ${DEPLOYMENT_ID}"
+
+          MAX_ATTEMPTS=60
+          SLEEP_SECONDS=10
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            STATUS_JSON="$(curl --silent --show-error --fail-with-body \
+              -X POST \
+              -H "Authorization: Bearer ${AUTH_TOKEN}" \
+              "https://central.sonatype.com/api/v1/publisher/status?id=${DEPLOYMENT_ID}")"
+
+            STATE="$(python3 -c 'import json, sys; print(json.loads(sys.stdin.read()).get("deploymentState", ""))' <<< "$STATUS_JSON")"
+            echo "[${attempt}/${MAX_ATTEMPTS}] deploymentState=${STATE}"
+
+            case "$STATE" in
+              PUBLISHED)
+                echo "Successfully published ${DEPLOYMENT_NAME} to Maven Central!"
+                exit 0
+                ;;
+              VALIDATED)
+                if [ "$PUBLISHING_TYPE" = "USER_MANAGED" ]; then
+                  echo "Bundle validated (USER_MANAGED). Please approve release in Sonatype Central Portal."
+                  exit 0
+                fi
+                ;;
+              FAILED)
+                echo "::error::Central Portal deployment FAILED:"
+                echo "$STATUS_JSON"
+                exit 1
+                ;;
+              PENDING|VALIDATING|PUBLISHING)
+                ;;
+              *)
+                echo "Unexpected deploymentState='${STATE}': $STATUS_JSON"
+                ;;
+            esac
+
+            sleep "$SLEEP_SECONDS"
+          done
+
+          echo "::error::Timed out waiting for Central Portal deployment ${DEPLOYMENT_ID} to reach terminal state."
+          exit 1

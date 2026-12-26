@@ -15,7 +15,8 @@
 
 - 仅适用于 ISO 14443-4（ISO-DEP / APDU）协议的 HCE 服务；MIFARE Classic 扇区/UID 模拟不在 Android HCE 支持范围内。
 - 打开 MiPay 时只遍历已添加且启用的扩展服务，带 `1500 ms` 防抖与单次 `1500 ms` 超时保护；异常或超时时保留上一次缓存卡片。
-- 相关 Hook 基于 `Smart cards 26.09.21.3.f` 与 `Nfc Service 15` 反编译确认；不同 HyperOS / MIUI 版本的混淆类或方法名可能会有差异。
+- Hook 适配按 `HyperOsVersion` 分为 `hyperos3` 和 `hyperos4` 两个分支，公共逻辑位于 `xposed/common/`。不同 HyperOS / MIUI 小版本的混淆类或方法名可能会有差异。
+- MiPayHCEKit 接入说明见 [MiPayHCEKit（v1）](/dev/mipayhce-kit)。余额覆盖仅保存在易失内存中，重启进程或卸载模块后清空。
 
 ## 本地构建
 
@@ -25,19 +26,31 @@
 - Android SDK：`compileSdk 37`、`build-tools 36.0.0`
 - Android NDK：`27.2.12479018`（用于编译 `mipayhce_nci` 原生库）
 
-模块支持的 Extend 扩展协议版本范围配置在 `app/build.gradle.kts` 中：
+模块支持的 Extend 扩展协议与 MiPayHCEKit 版本范围配置在 `app/build.gradle.kts` 中：
 
 ```kotlin
 buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
 buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
+buildConfigField("int", "KIT_PROTOCOL_MIN_VERSION", "1")
+buildConfigField("int", "KIT_PROTOCOL_MAX_VERSION", "1")
 ```
 
-克隆仓库并编译 Debug APK：
+克隆仓库并编译 SDK 与 Debug APK：
 
 ```bash
 git clone https://github.com/AkinaHaruka/MiPayHCE.git
 cd MiPayHCE
-./gradlew :app:assembleDebug
+./gradlew :MiPayHCEKit:assembleDebug :MiPayHCEKit:assembleRelease :app:assembleDebug
 ```
 
-产物路径：`app/build/outputs/apk/debug/app-debug.apk`
+产物路径：`app/build/outputs/apk/debug/app-debug.apk`、`MiPayHCEKit/build/outputs/aar/`
+
+### 打包与发布 MiPayHCEKit SDK
+
+本地生成符合 Sonatype Central Portal 规范的发布 bundle zip：
+
+```bash
+./gradlew :MiPayHCEKit:zipCentralPortalBundle -Pmipayhcekit.version=1.0.0
+```
+
+推送 `kit-v*` 标签（例如 `git tag kit-v1.0.0 && git push origin kit-v1.0.0`）会触发 `.github/workflows/publish-sdk.yml`，自动完成 GPG 签名、bundle 校验并发布 `com.akinachan:mipayhcekit` 到 Maven Central。

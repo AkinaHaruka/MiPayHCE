@@ -43,6 +43,7 @@ import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.enhance.EnhanceProtocol
 import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
+import com.akinachan.mipayhce.kit.KitProtocol
 import com.akinachan.mipayhce.ui.sheets.ForcedFpServicesBottomSheet
 
 @Composable
@@ -222,6 +223,25 @@ fun SettingsTab(
                             EnhanceProtocol.supportedVersionRangeLabel(),
                             EnhanceProtocol.MIN_SUPPORTED_VERSION,
                             EnhanceProtocol.MAX_SUPPORTED_VERSION
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_kit_version_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.settings_kit_version_value,
+                            KitProtocol.supportedVersionRangeLabel(),
+                            KitProtocol.MIN_SUPPORTED_VERSION,
+                            KitProtocol.MAX_SUPPORTED_VERSION
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

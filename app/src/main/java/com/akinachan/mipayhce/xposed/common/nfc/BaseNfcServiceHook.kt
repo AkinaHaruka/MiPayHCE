@@ -9,6 +9,7 @@ import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.common.kit.nfc.KitRuntimeHub
 import com.akinachan.mipayhce.xposed.common.nfc.hook.AidRoutingHook
 import com.akinachan.mipayhce.xposed.common.nfc.hook.HostEmulationHook
 import com.akinachan.mipayhce.xposed.common.nfc.routing.NfcRoutingController
@@ -37,6 +38,7 @@ abstract class BaseNfcServiceHook(protected val module: XposedModule) {
     private val wakeHelper = EnhanceHceWakeHelper(module)
 
     private lateinit var hostEmulationHook: HostEmulationHook
+    private lateinit var kitRuntimeHub: KitRuntimeHub
 
     private val stateManager: NfcTargetStateManager = NfcTargetStateManager(
         module = module,
@@ -69,17 +71,27 @@ abstract class BaseNfcServiceHook(protected val module: XposedModule) {
                 nfcServiceProvider = { nfcServiceInstance },
                 reason = reason
             )
+        },
+        onEffectiveTargetChanged = { prev, next ->
+            if (prev != null) {
+                kitRuntimeHub.onCardDeselected(prev.syntheticAid, prev.serviceKey)
+            }
+            if (next != null) {
+                kitRuntimeHub.onCardSelected(next.syntheticAid, next.serviceKey)
+            }
         }
     )
 
     private val aidRoutingHook = AidRoutingHook(module) { stateManager.currentValidTarget() }
 
     init {
+        kitRuntimeHub = KitRuntimeHub(module) { stateManager.currentValidTarget() }
         hostEmulationHook = HostEmulationHook(
             module = module,
             contextProvider = { nfcContext },
             stateManager = stateManager,
-            sendResponseToNfcc = ::sendResponseToNfcc
+            sendResponseToNfcc = ::sendResponseToNfcc,
+            kitHub = kitRuntimeHub
         )
     }
 
@@ -89,6 +101,7 @@ abstract class BaseNfcServiceHook(protected val module: XposedModule) {
             when (intent.action) {
                 SharedConstants.ACTION_SET_ACTIVE_HCE -> stateManager.onBroadcastReceived(intent)
                 SharedConstants.ACTION_WAKE_ENHANCE_HCE -> wakeHelper.onWakeBroadcastReceived(context ?: nfcContext, intent)
+                SharedConstants.ACTION_REGISTER_TSM_KIT_BRIDGE -> kitRuntimeHub.onTsmBridgeBroadcastReceived(context ?: nfcContext, intent)
             }
         }
     }
@@ -276,6 +289,7 @@ abstract class BaseNfcServiceHook(protected val module: XposedModule) {
             ?: instance?.let { ReflectUtils.getField(it, "mContext") as? Context }
         if (ctx != null) {
             nfcContext = ctx
+            kitRuntimeHub.attachContext(ctx)
             registerReceiverIfNeeded(ctx)
         }
     }
@@ -286,6 +300,7 @@ abstract class BaseNfcServiceHook(protected val module: XposedModule) {
             val filter = IntentFilter().apply {
                 addAction(SharedConstants.ACTION_SET_ACTIVE_HCE)
                 addAction(SharedConstants.ACTION_WAKE_ENHANCE_HCE)
+                addAction(SharedConstants.ACTION_REGISTER_TSM_KIT_BRIDGE)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(activeHceReceiver, filter, Context.RECEIVER_EXPORTED)

@@ -19,8 +19,8 @@ hero:
 features:
   - title: HCE Service Scanner
     details: Scans installed HostApduService components, parses XML metadata and AID filters, puts enhanced services first, and filters as you type.
-  - title: Extended HCE Protocol (v2)
-    details: Lets third-party HCE apps provide multiple cards, content:// covers, per-card UIDs and ATS, biometric prompts, and switch callbacks via ContentProvider.
+  - title: Extend HCE (v2) & MiPayHCEKit (v1)
+    details: Extend HCE lets HCE apps provide multiple cards, covers, UID/ATS, and biometrics via ContentProvider. MiPayHCEKit uses bidirectional AIDL so third-party modules can observe APDUs and drive MiPay's native balance bar, recharge button, and transaction result UI.
   - title: Custom Covers & UIDs
     details: Pick and crop 1012×638 cover images or Material 3 gradients, and set 4-, 7-, or 10-byte hex UIDs through native NCI control.
   - title: Default Card & Smart Selection
