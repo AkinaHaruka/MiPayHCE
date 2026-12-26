@@ -241,10 +241,33 @@ jobs:
             exit 1
           fi
 
-          XPOSED_TAG="${VERSION_CODE}-${VERSION_NAME}"
+          XPOSED_TAG="${VERSION_CODE}-${VERSION_NAME// /_}"
           if gh release view "$XPOSED_TAG" --repo "$XPOSED_REPO" >/dev/null 2>&1; then
             gh release edit "$XPOSED_TAG" --repo "$XPOSED_REPO" --title "$VERSION_NAME" --notes-file release_notes.md
             gh release upload "$XPOSED_TAG" "$SIGNED_APK" --repo "$XPOSED_REPO" --clobber
           else
-            gh release create "$XPOSED_TAG" "$SIGNED_APK" --repo "$XPOSED_REPO" --target main --title "$VERSION_NAME" --notes-file release_notes.md
+            ORPHAN_SHA="$(
+              jq -n \
+                --arg msg "$XPOSED_TAG" \
+                '{message: $msg, tree: "4b825dc642cb6eb9a060e54bf8d69288fbee4904", parents: []}' \
+              | gh api "repos/${XPOSED_REPO}/git/commits" --method POST --input - --jq '.sha'
+            )"
+            if [ -z "$ORPHAN_SHA" ]; then
+              echo "::error::Failed to create orphan commit for ${XPOSED_TAG}."
+              exit 1
+            fi
+
+            if gh api "repos/${XPOSED_REPO}/git/ref/tags/${XPOSED_TAG}" >/dev/null 2>&1; then
+              gh api "repos/${XPOSED_REPO}/git/refs/tags/${XPOSED_TAG}" \
+                --method PATCH \
+                -f sha="$ORPHAN_SHA" \
+                -F force=true >/dev/null
+            else
+              gh api "repos/${XPOSED_REPO}/git/refs" \
+                --method POST \
+                -f ref="refs/tags/${XPOSED_TAG}" \
+                -f sha="$ORPHAN_SHA" >/dev/null
+            fi
+
+            gh release create "$XPOSED_TAG" "$SIGNED_APK" --repo "$XPOSED_REPO" --target "$ORPHAN_SHA" --title "$VERSION_NAME" --notes-file release_notes.md
           fi
