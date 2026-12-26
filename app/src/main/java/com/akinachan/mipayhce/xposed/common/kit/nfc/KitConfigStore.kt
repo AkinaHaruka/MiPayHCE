@@ -11,10 +11,15 @@ import android.os.Bundle
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
+import com.akinachan.mipayhce.enhance.EnhanceCard
+import com.akinachan.mipayhce.enhance.EnhanceServiceClient
+import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
+import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.kit.KitModuleConfig
 import com.akinachan.mipayhce.kit.KitProtocol
 import com.akinachan.mipayhce.kit.KitScopeMatcher
 import com.akinachan.mipayhce.kit.MiPayHCEKitCardId
+import com.akinachan.mipayhce.kit.MiPayHCEKitCardInfo
 import com.akinachan.mipayhce.kit.MiPayHCEKitConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import io.github.libxposed.api.XposedModule
@@ -47,14 +52,27 @@ internal class KitConfigStore(
     private var cardServiceKeyBySyntheticAid: Map<String, String> = emptyMap()
 
     @Volatile
+    private var standardCards: List<InjectedHceCard> = emptyList()
+
+    @Volatile
+    private var enhancedServices: List<EnhancedHceServiceConfig> = emptyList()
+
+    @Volatile
+    private var enhancedCardsByService: Map<String, List<EnhanceCard>> = emptyMap()
+
+    @Volatile
     private var resolvedModulesByKey: Map<String, ResolvedKitModule> = emptyMap()
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             SharedConstants.KEY_CARDS_JSON -> reloadCards()
+            SharedConstants.KEY_ENHANCED_SERVICES_JSON -> reloadEnhancedServices()
+            SharedConstants.KEY_ENHANCED_CARDS_CACHE_JSON -> reloadEnhancedCardsCache()
             SharedConstants.KEY_KIT_MODULES_JSON -> reloadModulesAndNotify()
             null -> {
                 reloadCards()
+                reloadEnhancedServices()
+                reloadEnhancedCardsCache()
                 reloadModulesAndNotify()
             }
         }
@@ -66,6 +84,8 @@ internal class KitConfigStore(
             initRemotePreferences()
         }
         reloadCards()
+        reloadEnhancedServices()
+        reloadEnhancedCardsCache()
         reloadModulesAndNotify()
     }
 
@@ -85,6 +105,79 @@ internal class KitConfigStore(
 
     fun getAllResolvedModules(): List<ResolvedKitModule> = resolvedModulesByKey.values.toList()
 
+    fun getScopedCardsForModule(resolvedModule: ResolvedKitModule): List<MiPayHCEKitCardInfo> {
+        val allowedServices = resolvedModule.effectiveServiceKeys
+        if (allowedServices.isEmpty()) return emptyList()
+
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<MiPayHCEKitCardInfo>()
+
+        for (card in standardCards) {
+            val normalizedKey = KitScopeMatcher.normalizeServiceKey(card.serviceKey) ?: card.serviceKey
+            if (normalizedKey !in allowedServices) continue
+            if (seen.add(card.syntheticAid)) {
+                result.add(
+                    MiPayHCEKitCardInfo(
+                        cardId = card.syntheticAid,
+                        cardName = card.cardName,
+                        packageName = card.packageName,
+                        serviceClassName = card.serviceClassName,
+                        isExtended = false,
+                        rawCardId = card.id,
+                        enabled = card.enabled
+                    )
+                )
+            }
+        }
+
+        val ctx = appContext
+        val cacheSnapshot = enhancedCardsByService
+        for (svc in enhancedServices) {
+            val normalizedKey = KitScopeMatcher.normalizeServiceKey(svc.serviceKey) ?: svc.serviceKey
+            if (normalizedKey !in allowedServices) continue
+
+            var enhCards = cacheSnapshot[svc.serviceKey]
+                ?: cacheSnapshot.entries.firstOrNull { (k, _) ->
+                    (KitScopeMatcher.normalizeServiceKey(k) ?: k) == normalizedKey
+                }?.value
+                .orEmpty()
+
+            if (enhCards.isEmpty() && svc.enabled && ctx != null) {
+                enhCards = try {
+                    EnhanceServiceClient.queryCards(
+                        context = ctx,
+                        authority = svc.enhanceAuthority,
+                        serviceName = svc.serviceClassName,
+                        packageName = svc.packageName,
+                        allowWake = false,
+                        timeoutMs = 400L
+                    ).orEmpty()
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+
+            for (enhCard in enhCards) {
+                val resolved = ResolvedEnhancedCard(svc, enhCard)
+                if (seen.add(resolved.syntheticAid)) {
+                    result.add(
+                        MiPayHCEKitCardInfo(
+                            cardId = resolved.syntheticAid,
+                            cardName = enhCard.displayName,
+                            packageName = svc.packageName,
+                            serviceClassName = svc.serviceClassName,
+                            isExtended = true,
+                            rawCardId = enhCard.cardId,
+                            enabled = svc.enabled
+                        )
+                    )
+                }
+            }
+        }
+
+        return result
+    }
+
     private fun initRemotePreferences() {
         try {
             val prefs = module.getRemotePreferences(SharedConstants.PREFS_GROUP)
@@ -99,6 +192,7 @@ internal class KitConfigStore(
         try {
             val json = remotePrefs?.getString(SharedConstants.KEY_CARDS_JSON, null)
             val cards = InjectedHceCard.listFromJson(json)
+            standardCards = cards
             val map = HashMap<String, String>(cards.size)
             for (card in cards) {
                 val normalized = KitScopeMatcher.normalizeServiceKey(card.serviceKey) ?: card.serviceKey
@@ -107,6 +201,24 @@ internal class KitConfigStore(
             cardServiceKeyBySyntheticAid = map
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "KitConfigStore: failed to reload cards", t)
+        }
+    }
+
+    private fun reloadEnhancedServices() {
+        try {
+            val json = remotePrefs?.getString(SharedConstants.KEY_ENHANCED_SERVICES_JSON, null)
+            enhancedServices = EnhancedHceServiceConfig.listFromJson(json)
+        } catch (t: Throwable) {
+            module.log(Log.ERROR, MiPayHceModule.TAG, "KitConfigStore: failed to reload enhanced services", t)
+        }
+    }
+
+    private fun reloadEnhancedCardsCache() {
+        try {
+            val json = remotePrefs?.getString(SharedConstants.KEY_ENHANCED_CARDS_CACHE_JSON, null)
+            enhancedCardsByService = EnhanceCard.mapFromJson(json)
+        } catch (t: Throwable) {
+            module.log(Log.ERROR, MiPayHceModule.TAG, "KitConfigStore: failed to reload enhanced cards cache", t)
         }
     }
 

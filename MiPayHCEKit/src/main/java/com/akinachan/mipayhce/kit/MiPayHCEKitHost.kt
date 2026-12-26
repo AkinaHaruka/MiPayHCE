@@ -104,4 +104,17 @@ class MiPayHCEKitHost(
             MiPayHCEKitConstants.RESULT_ERR_REMOTE
         }
     }
+
+    fun getScopedCards(): List<MiPayHCEKitCardInfo> {
+        return try {
+            remote.scopedCards
+                ?.mapNotNull(MiPayHCEKitCardInfo::fromBundle)
+                .orEmpty()
+        } catch (_: RemoteException) {
+            emptyList()
+        } catch (_: Throwable) {
+            // Backward compatibility when connected to an older host without getScopedCards().
+            emptyList()
+        }
+    }
 }

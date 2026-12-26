@@ -13,7 +13,7 @@ val sdkVersion = findProperty("mipayhcekit.version")
     ?.toString()
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.0.0-SNAPSHOT"
+    ?: "1.1.0-SNAPSHOT"
 
 android {
     namespace = "com.akinachan.mipayhce.kit"

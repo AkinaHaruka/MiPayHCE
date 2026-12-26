@@ -181,6 +181,10 @@ abstract class MiPayHCEKitService : Service() {
         return host.clearCardBalance(cardId)
     }
 
+    protected fun getScopedCards(): List<MiPayHCEKitCardInfo> {
+        return kitHost?.getScopedCards().orEmpty()
+    }
+
     private fun dispatchUnloadIfNeeded() {
         enqueueCallback("onModuleUnloaded") {
             try {

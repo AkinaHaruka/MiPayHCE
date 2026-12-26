@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Binder
+import android.os.Bundle
 import android.os.UserHandle
 import android.util.Log
 import com.akinachan.mipayhce.kit.IMiPayHCEKitHost
@@ -165,6 +166,47 @@ internal class KitHostBinderImpl(
         } finally {
             Binder.restoreCallingIdentity(token)
         }
+    }
+
+    override fun getScopedCards(): MutableList<Bundle> {
+        val liveModule = resolveAuthorizedModule() ?: return mutableListOf()
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val cards = configStore.getScopedCardsForModule(liveModule)
+            ArrayList<Bundle>(cards.size).apply {
+                for (card in cards) {
+                    add(card.toBundle())
+                }
+            }
+        } catch (t: Throwable) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "KitHost[$moduleKey]: getScopedCards failed", t)
+            mutableListOf()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun resolveAuthorizedModule(): ResolvedKitModule? {
+        if (!active.get()) return null
+        val callingUid = Binder.getCallingUid()
+        if (callingUid != expectedUid) {
+            module.log(
+                Log.WARN,
+                MiPayHceModule.TAG,
+                "KitHost[$moduleKey]: unauthorized caller uid=$callingUid (expected=$expectedUid)"
+            )
+            return null
+        }
+        val liveModule = configStore.getResolvedModule(moduleKey) ?: return null
+        if (liveModule.uid != callingUid) {
+            module.log(
+                Log.WARN,
+                MiPayHceModule.TAG,
+                "KitHost[$moduleKey]: live module UID mismatch callingUid=$callingUid, liveUid=${liveModule.uid}"
+            )
+            return null
+        }
+        return liveModule
     }
 
     private inline fun withAuthorizedModule(block: (ResolvedKitModule) -> Int): Int {
