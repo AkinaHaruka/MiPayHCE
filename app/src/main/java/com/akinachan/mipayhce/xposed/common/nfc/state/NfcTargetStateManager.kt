@@ -68,6 +68,9 @@ internal class NfcTargetStateManager(
         val customAtsHex = intent.getStringExtra(SharedConstants.EXTRA_CUSTOM_ATS)
             ?.let(NfcHexUtils::normalizeHex)
             ?.takeIf(NfcHexUtils::isValidAtsHex)
+        val enhanceAuthority = intent.getStringExtra(SharedConstants.EXTRA_ENHANCE_AUTHORITY)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         val target = ActiveHceTarget(
             packageName = pkg,
@@ -77,6 +80,7 @@ internal class NfcTargetStateManager(
             aids = aids,
             customUidHex = customUidHex,
             customAtsHex = customAtsHex,
+            enhanceAuthority = enhanceAuthority,
             activatedAtMs = System.currentTimeMillis(),
             persistent = persistent
         )
@@ -224,6 +228,7 @@ internal class NfcTargetStateManager(
             a.cardId == b.cardId &&
             a.aids == b.aids &&
             a.customUidHex == b.customUidHex &&
-            a.customAtsHex == b.customAtsHex
+            a.customAtsHex == b.customAtsHex &&
+            a.enhanceAuthority == b.enhanceAuthority
     }
 }

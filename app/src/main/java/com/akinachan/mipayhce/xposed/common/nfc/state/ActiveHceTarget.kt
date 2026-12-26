@@ -10,6 +10,7 @@ data class ActiveHceTarget(
     val aids: List<String>,
     val customUidHex: String?,
     val customAtsHex: String? = null,
+    val enhanceAuthority: String? = null,
     val activatedAtMs: Long,
     val persistent: Boolean = false
 ) {

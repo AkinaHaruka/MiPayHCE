@@ -37,6 +37,16 @@ data class EnhanceCard(
     val requiresBiometric: Boolean
         get() = authRequirement == EnhanceProtocol.AUTH_BIOMETRIC
 
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put(EnhanceProtocol.KEY_CARD_ID, cardId)
+        put(EnhanceProtocol.KEY_CARD_NAME, cardName)
+        if (!cardUid.isNullOrBlank()) put(EnhanceProtocol.KEY_CARD_UID, cardUid)
+        if (!cardAts.isNullOrBlank()) put(EnhanceProtocol.KEY_CARD_ATS, cardAts)
+        if (!coverUri.isNullOrBlank()) put(EnhanceProtocol.KEY_COVER_URI, coverUri)
+        put(EnhanceProtocol.KEY_AUTH_REQUIREMENT, authRequirement)
+        if (accentColor != null) put(EnhanceProtocol.KEY_ACCENT_COLOR, accentColor)
+    }
+
     companion object {
         fun fromBundle(bundle: Bundle): EnhanceCard? {
             val cardId = bundle.getString(EnhanceProtocol.KEY_CARD_ID)?.trim()
@@ -66,6 +76,74 @@ data class EnhanceCard(
                 authRequirement = authRequirement,
                 accentColor = accentColor
             )
+        }
+
+        fun fromJsonObject(obj: JSONObject): EnhanceCard? {
+            val cardId = obj.optString(EnhanceProtocol.KEY_CARD_ID, "").trim()
+                .takeIf { it.isNotEmpty() } ?: return null
+            val cardName = obj.optString(EnhanceProtocol.KEY_CARD_NAME, "").trim()
+            val cardUid = obj.optString(EnhanceProtocol.KEY_CARD_UID, "").trim()
+                .takeIf { it.isNotEmpty() }
+            val cardAts = obj.optString(EnhanceProtocol.KEY_CARD_ATS, "").trim()
+                .takeIf { it.isNotEmpty() }
+            val coverUri = obj.optString(EnhanceProtocol.KEY_COVER_URI, "").trim()
+                .takeIf { it.isNotEmpty() }
+            val authRequirement = obj.optInt(
+                EnhanceProtocol.KEY_AUTH_REQUIREMENT,
+                EnhanceProtocol.AUTH_NONE
+            )
+            val accentColor = if (obj.has(EnhanceProtocol.KEY_ACCENT_COLOR) && !obj.isNull(EnhanceProtocol.KEY_ACCENT_COLOR)) {
+                obj.optInt(EnhanceProtocol.KEY_ACCENT_COLOR)
+            } else {
+                null
+            }
+            return EnhanceCard(
+                cardId = cardId,
+                cardName = cardName,
+                cardUid = cardUid,
+                cardAts = cardAts,
+                coverUri = coverUri,
+                authRequirement = authRequirement,
+                accentColor = accentColor
+            )
+        }
+
+        fun mapToJson(cardsByService: Map<String, List<EnhanceCard>>): String {
+            val root = JSONObject()
+            for ((serviceKey, cards) in cardsByService) {
+                val arr = JSONArray()
+                for (card in cards) {
+                    arr.put(card.toJsonObject())
+                }
+                root.put(serviceKey, arr)
+            }
+            return root.toString()
+        }
+
+        fun mapFromJson(json: String?): Map<String, List<EnhanceCard>> {
+            if (json.isNullOrBlank()) return emptyMap()
+            return try {
+                val root = JSONObject(json)
+                val result = LinkedHashMap<String, List<EnhanceCard>>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val serviceKey = keys.next()
+                    val arr = root.optJSONArray(serviceKey) ?: continue
+                    val seen = LinkedHashSet<String>()
+                    val list = ArrayList<EnhanceCard>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val card = fromJsonObject(obj) ?: continue
+                        if (seen.add(card.cardId)) {
+                            list.add(card)
+                        }
+                    }
+                    result[serviceKey] = list
+                }
+                result
+            } catch (_: Throwable) {
+                emptyMap()
+            }
         }
     }
 }

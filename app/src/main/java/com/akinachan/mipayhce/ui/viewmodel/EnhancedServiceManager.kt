@@ -66,13 +66,17 @@ internal object EnhancedServiceManager {
             val version = EnhanceServiceClient.queryProtocolVersion(
                 context = context,
                 authority = svc.enhanceAuthority,
-                serviceName = svc.serviceClassName
+                serviceName = svc.serviceClassName,
+                packageName = svc.packageName,
+                allowWake = true
             )
             if (!EnhanceProtocol.isVersionCompatible(version)) continue
             val cards = EnhanceServiceClient.queryCards(
                 context = context,
                 authority = svc.enhanceAuthority,
-                serviceName = svc.serviceClassName
+                serviceName = svc.serviceClassName,
+                packageName = svc.packageName,
+                allowWake = true
             ) ?: continue
             cardsMap[svc.serviceKey] = cards
             for (card in cards) {

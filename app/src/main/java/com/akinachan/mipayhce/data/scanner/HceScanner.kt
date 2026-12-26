@@ -116,7 +116,13 @@ object HceScanner {
                     null
                 }
                 val authority = EnhanceProtocol.resolveAuthority(packageName, rawValue)
-                val version = EnhanceServiceClient.queryProtocolVersion(context, authority, serviceName)
+                val version = EnhanceServiceClient.queryProtocolVersion(
+                    context = context,
+                    authority = authority,
+                    serviceName = serviceName,
+                    packageName = packageName,
+                    allowWake = true
+                )
                 enhanceAuthority = authority
                 enhanceVersion = version
                 isEnhanceCompatible = EnhanceProtocol.isVersionCompatible(version)

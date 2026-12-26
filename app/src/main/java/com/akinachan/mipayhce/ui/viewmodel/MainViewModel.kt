@@ -6,10 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.akinachan.mipayhce.R
+import com.akinachan.mipayhce.data.bridge.RemoteCoverStore
 import com.akinachan.mipayhce.data.bridge.XposedServiceBridge
 import com.akinachan.mipayhce.data.bridge.XposedStatus
-import com.akinachan.mipayhce.data.constants.SharedConstants
-import com.akinachan.mipayhce.data.media.CoverImageUtils
 import com.akinachan.mipayhce.data.model.HceServiceInfo
 import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.data.model.UidProfile
@@ -22,17 +21,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
-
-data class EditorState(
-    val editingCard: InjectedHceCard? = null,
-    val targetService: HceServiceInfo? = null,
-    val cardName: String = "",
-    val accentColor: Int = SharedConstants.PRESET_ACCENT_COLORS.first(),
-    val existingCoverFileName: String? = null,
-    val pendingCoverBitmap: Bitmap? = null,
-    val clearCover: Boolean = false
-)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
@@ -54,18 +42,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _coverBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val coverBitmaps: StateFlow<Map<String, Bitmap>> = _coverBitmaps.asStateFlow()
 
-    private val _enhancedServices = MutableStateFlow<List<EnhancedHceServiceConfig>>(emptyList())
-    val enhancedServices: StateFlow<List<EnhancedHceServiceConfig>> = _enhancedServices.asStateFlow()
-
-    private val _enhancedCardsByService = MutableStateFlow<Map<String, List<EnhanceCard>>>(emptyMap())
-    val enhancedCardsByService: StateFlow<Map<String, List<EnhanceCard>>> = _enhancedCardsByService.asStateFlow()
-
-    private val _enhancedCoverBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
-    val enhancedCoverBitmaps: StateFlow<Map<String, Bitmap>> = _enhancedCoverBitmaps.asStateFlow()
-
-    private val _editorState = MutableStateFlow<EditorState?>(null)
-    val editorState: StateFlow<EditorState?> = _editorState.asStateFlow()
-
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -75,11 +51,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _forcedFpServices = MutableStateFlow<Set<String>>(emptySet())
     val forcedFpServices: StateFlow<Set<String>> = _forcedFpServices.asStateFlow()
 
+    private val editorController = CardEditorController(appContext, viewModelScope) {
+        _snackbarMessage.value = it
+    }
+    private val enhancedController = EnhancedServiceController(appContext, viewModelScope) {
+        _snackbarMessage.value = it
+    }
+
+    val editorState: StateFlow<EditorState?> = editorController.editorState
+    val enhancedServices: StateFlow<List<EnhancedHceServiceConfig>> = enhancedController.enhancedServices
+    val enhancedCardsByService: StateFlow<Map<String, List<EnhanceCard>>> = enhancedController.enhancedCardsByService
+    val enhancedCoverBitmaps: StateFlow<Map<String, Bitmap>> = enhancedController.enhancedCoverBitmaps
+
     init {
         _requireFpWhenLocked.value = XposedServiceBridge.loadRequireFpWhenLocked(appContext)
         _forcedFpServices.value = XposedServiceBridge.loadForcedFpServices(appContext)
         loadSavedCards()
-        loadSavedEnhancedServices()
+        enhancedController.loadSaved()
         scanServices()
     }
 
@@ -119,7 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _services.value = found
             backfillUnlockFlags(found)
-            backfillEnhancedServices(found)
+            enhancedController.backfillMetadata(found)
             _isScanning.value = false
         }
     }
@@ -146,115 +134,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun backfillEnhancedServices(found: List<HceServiceInfo>) {
-        val updated = EnhancedServiceManager.backfillMetadata(_enhancedServices.value, found) ?: return
-        withContext(Dispatchers.IO) {
-            XposedServiceBridge.saveEnhancedServices(appContext, updated)
-        }
-        _enhancedServices.value = updated
-    }
+    fun addEnhancedService(service: HceServiceInfo) = enhancedController.add(service)
 
-    private fun loadSavedEnhancedServices() {
-        viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                XposedServiceBridge.loadLocalEnhancedServices(appContext)
-            }
-            _enhancedServices.value = loaded
-            if (loaded.isNotEmpty()) {
-                refreshEnhancedServiceCardsInternal(loaded)
-            }
-        }
-    }
-
-    fun addEnhancedService(service: HceServiceInfo) {
-        if (!service.isEnhanced || !service.isEnhanceCompatible) return
-        val existing = _enhancedServices.value.firstOrNull { it.serviceKey == service.uniqueKey }
-        if (existing != null) {
-            _snackbarMessage.value = appContext.getString(
-                R.string.msg_enhanced_already_added,
-                service.serviceLabel.ifBlank { service.appName }
-            )
-            return
-        }
-        val config = EnhancedServiceManager.createConfig(service)
-        viewModelScope.launch {
-            val updated = _enhancedServices.value + config
-            withContext(Dispatchers.IO) {
-                XposedServiceBridge.saveEnhancedServices(appContext, updated)
-            }
-            _enhancedServices.value = updated
-            _snackbarMessage.value = appContext.getString(
-                R.string.msg_enhanced_added,
-                config.serviceLabel.ifBlank { config.appName }
-            )
-            refreshEnhancedServiceCardsInternal(listOf(config))
-        }
-    }
-
-    fun toggleEnhancedServiceEnabled(serviceKey: String, enabled: Boolean) {
-        viewModelScope.launch {
-            val updated = _enhancedServices.value.map {
-                if (it.serviceKey == serviceKey) it.copy(enabled = enabled) else it
-            }
-            withContext(Dispatchers.IO) {
-                XposedServiceBridge.saveEnhancedServices(appContext, updated)
-            }
-            _enhancedServices.value = updated
-        }
-    }
+    fun toggleEnhancedServiceEnabled(serviceKey: String, enabled: Boolean) =
+        enhancedController.toggleEnabled(serviceKey, enabled)
 
     fun removeEnhancedService(serviceKey: String) {
-        viewModelScope.launch {
-            val target = _enhancedServices.value.firstOrNull { it.serviceKey == serviceKey } ?: return@launch
-            val updated = _enhancedServices.value.filterNot { it.serviceKey == serviceKey }
-            val stillHasManual = _cards.value.any { it.serviceKey == serviceKey }
-            val updatedForced = if (!stillHasManual && serviceKey in _forcedFpServices.value) {
-                _forcedFpServices.value - serviceKey
-            } else {
-                null
-            }
-            withContext(Dispatchers.IO) {
-                XposedServiceBridge.saveEnhancedServices(appContext, updated)
-                if (updatedForced != null) {
-                    XposedServiceBridge.saveForcedFpServices(appContext, updatedForced)
-                }
-            }
-            _enhancedServices.value = updated
-            _enhancedCardsByService.value = _enhancedCardsByService.value - serviceKey
-            if (updatedForced != null) {
-                _forcedFpServices.value = updatedForced
-            }
-            _snackbarMessage.value = appContext.getString(
-                R.string.msg_enhanced_removed,
-                target.serviceLabel.ifBlank { target.appName }
-            )
-        }
+        val stillHasManual = _cards.value.any { it.serviceKey == serviceKey }
+        enhancedController.remove(
+            serviceKey = serviceKey,
+            stillHasManualCard = stillHasManual,
+            forcedFpServices = _forcedFpServices.value,
+            onForcedFpUpdated = { _forcedFpServices.value = it }
+        )
     }
 
-    fun refreshEnhancedServiceCards(serviceKey: String? = null) {
-        val targets = if (serviceKey != null) {
-            _enhancedServices.value.filter { it.serviceKey == serviceKey }
-        } else {
-            _enhancedServices.value
-        }
-        if (targets.isEmpty()) return
-        viewModelScope.launch {
-            refreshEnhancedServiceCardsInternal(targets)
-            _snackbarMessage.value = appContext.getString(R.string.msg_enhanced_refreshed)
-        }
-    }
-
-    private suspend fun refreshEnhancedServiceCardsInternal(targets: List<EnhancedHceServiceConfig>) {
-        val (fetchedCards, fetchedBitmaps) = withContext(Dispatchers.IO) {
-            EnhancedServiceManager.fetchCardsAndCovers(appContext, targets)
-        }
-        if (fetchedCards.isNotEmpty()) {
-            _enhancedCardsByService.value = _enhancedCardsByService.value + fetchedCards
-        }
-        if (fetchedBitmaps.isNotEmpty()) {
-            _enhancedCoverBitmaps.value = _enhancedCoverBitmaps.value + fetchedBitmaps
-        }
-    }
+    fun refreshEnhancedServiceCards(serviceKey: String? = null) =
+        enhancedController.refresh(serviceKey)
 
     private fun loadSavedCards() {
         viewModelScope.launch {
@@ -266,7 +162,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 buildMap<String, Bitmap> {
                     for (card in loaded) {
                         val fileName = card.coverFileName ?: continue
-                        XposedServiceBridge.loadLocalCoverBitmap(appContext, fileName)?.let { bmp ->
+                        RemoteCoverStore.loadLocalCoverBitmap(appContext, fileName)?.let { bmp ->
                             put(fileName, bmp)
                         }
                     }
@@ -276,141 +172,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openAddEditor(service: HceServiceInfo) {
-        val defaultName = service.serviceLabel.ifBlank { service.appName }
-        val colorIndex = (service.uniqueKey.hashCode() and 0x7FFFFFFF) % SharedConstants.PRESET_ACCENT_COLORS.size
-        _editorState.value = EditorState(
-            targetService = service,
-            cardName = defaultName,
-            accentColor = SharedConstants.PRESET_ACCENT_COLORS[colorIndex]
-        )
-    }
+    fun openAddEditor(service: HceServiceInfo) = editorController.openAdd(service)
 
-    fun openEditEditor(card: InjectedHceCard) {
-        _editorState.value = EditorState(
-            editingCard = card,
-            cardName = card.cardName,
-            accentColor = card.accentColor,
-            existingCoverFileName = card.coverFileName
-        )
-    }
+    fun openEditEditor(card: InjectedHceCard) = editorController.openEdit(card)
 
-    fun dismissEditor() {
-        _editorState.value = null
-    }
+    fun dismissEditor() = editorController.dismiss()
 
-    fun updateEditorName(name: String) {
-        _editorState.value = _editorState.value?.copy(cardName = name)
-    }
+    fun updateEditorName(name: String) = editorController.updateName(name)
 
-    fun updateEditorAccentColor(color: Int) {
-        _editorState.value = _editorState.value?.copy(accentColor = color)
-    }
+    fun updateEditorAccentColor(color: Int) = editorController.updateAccentColor(color)
 
-    fun clearEditorCover() {
-        _editorState.value = _editorState.value?.copy(
-            pendingCoverBitmap = null,
-            clearCover = true
-        )
-    }
+    fun clearEditorCover() = editorController.clearCover()
 
-    fun setEditorCoverFromUri(uri: Uri) {
-        viewModelScope.launch {
-            val cropped = withContext(Dispatchers.IO) {
-                CoverImageUtils.decodeAndCenterCrop(appContext, uri)
-            }
-            if (cropped != null) {
-                _editorState.value = _editorState.value?.copy(
-                    pendingCoverBitmap = cropped,
-                    clearCover = false
-                )
-            } else {
-                _snackbarMessage.value = appContext.getString(R.string.msg_cover_read_failed)
-            }
-        }
-    }
+    fun setEditorCoverFromUri(uri: Uri) = editorController.setCoverFromUri(uri)
 
     fun commitEditor() {
-        val state = _editorState.value ?: return
-        val name = state.cardName.trim()
-        if (name.isEmpty()) {
-            _snackbarMessage.value = appContext.getString(R.string.msg_card_name_empty)
-            return
-        }
-
-        viewModelScope.launch {
-            val editing = state.editingCard
-            val service = state.targetService
-            val cardId = editing?.id ?: UUID.randomUUID().toString().replace("-", "").take(16)
-            var finalCoverFileName = if (state.clearCover) null else state.existingCoverFileName
-
-            val updatedBitmaps = _coverBitmaps.value.toMutableMap()
-
-            withContext(Dispatchers.IO) {
-                if (state.clearCover && !state.existingCoverFileName.isNullOrBlank()) {
-                    XposedServiceBridge.deleteCoverImage(appContext, state.existingCoverFileName)
-                    updatedBitmaps.remove(state.existingCoverFileName)
-                }
-                val newBmp = state.pendingCoverBitmap
-                if (newBmp != null) {
-                    val fileName = "cover_${cardId}_${System.currentTimeMillis()}.jpg"
-                    val oldFileName = state.existingCoverFileName
-                    if (XposedServiceBridge.saveCoverImage(appContext, fileName, newBmp)) {
-                        if (!oldFileName.isNullOrBlank() && oldFileName != fileName) {
-                            XposedServiceBridge.deleteCoverImage(appContext, oldFileName)
-                            updatedBitmaps.remove(oldFileName)
-                        }
-                        finalCoverFileName = fileName
-                        updatedBitmaps[fileName] = newBmp
-                    }
-                }
-            }
-
-            val updatedCards = if (editing != null) {
-                _cards.value.map { card ->
-                    if (card.id == editing.id) {
-                        card.copy(
-                            cardName = name,
-                            accentColor = state.accentColor,
-                            coverFileName = finalCoverFileName
-                        )
-                    } else {
-                        card
-                    }
-                }
-            } else if (service != null) {
-                val inheritedProfiles = _cards.value
-                    .firstOrNull { it.serviceKey == service.uniqueKey }
-                    ?.uidProfiles
-                    .orEmpty()
-                _cards.value + InjectedHceCard(
-                    id = cardId,
-                    cardName = name,
-                    packageName = service.packageName,
-                    serviceClassName = service.serviceClassName,
-                    aids = service.aids,
-                    coverFileName = finalCoverFileName,
-                    accentColor = state.accentColor,
-                    enabled = true,
-                    requireDeviceUnlock = service.requireDeviceUnlock,
-                    uidProfiles = inheritedProfiles
-                )
-            } else {
-                _cards.value
-            }
-
-            withContext(Dispatchers.IO) {
-                XposedServiceBridge.saveCards(appContext, updatedCards)
-            }
-
+        editorController.commit(_cards.value, _coverBitmaps.value) { updatedCards, updatedBitmaps ->
             _coverBitmaps.value = updatedBitmaps
             _cards.value = updatedCards
-            _editorState.value = null
-            _snackbarMessage.value = if (editing != null) {
-                appContext.getString(R.string.msg_card_updated)
-            } else {
-                appContext.getString(R.string.msg_card_added)
-            }
         }
     }
 
@@ -477,7 +256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val updated = _cards.value.filterNot { it.id == card.id }
             val stillHasService = updated.any { it.serviceKey == card.serviceKey } ||
-                _enhancedServices.value.any { it.serviceKey == card.serviceKey }
+                enhancedServices.value.any { it.serviceKey == card.serviceKey }
             val updatedForced = if (!stillHasService && card.serviceKey in _forcedFpServices.value) {
                 _forcedFpServices.value - card.serviceKey
             } else {
@@ -485,7 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             withContext(Dispatchers.IO) {
                 XposedServiceBridge.saveCards(appContext, updated)
-                XposedServiceBridge.deleteCoverImage(appContext, card.coverFileName)
+                RemoteCoverStore.deleteCoverImage(appContext, card.coverFileName)
                 if (updatedForced != null) {
                     XposedServiceBridge.saveForcedFpServices(appContext, updatedForced)
                 }
