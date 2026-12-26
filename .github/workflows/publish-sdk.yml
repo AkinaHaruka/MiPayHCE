@@ -97,7 +97,7 @@ jobs:
           SIGNING_GPG_PASSWORD: ${{ secrets.SIGNING_GPG_PASSWORD }}
           SIGNING_GPG_KEY_ID: ${{ secrets.SIGNING_GPG_KEY_ID }}
         run: |
-          ./gradlew :mipayhcekit:zipCentralPortalBundle \
+          ./gradlew :MiPayHCEKit:zipCentralPortalBundle \
             -Pmipayhcekit.version="${{ steps.meta.outputs.version }}" \
             --no-daemon
 
@@ -105,7 +105,7 @@ jobs:
         env:
           SDK_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          BUNDLE_PATH="mipayhcekit/build/distributions/mipayhcekit-${SDK_VERSION}-bundle.zip"
+          BUNDLE_PATH="MiPayHCEKit/build/distributions/mipayhcekit-${SDK_VERSION}-bundle.zip"
           if [ ! -f "$BUNDLE_PATH" ]; then
             echo "::error::Bundle zip not found at $BUNDLE_PATH"
             exit 1
@@ -146,7 +146,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mipayhcekit-${{ steps.meta.outputs.version }}-bundle
-          path: mipayhcekit/build/distributions/mipayhcekit-${{ steps.meta.outputs.version }}-bundle.zip
+          path: MiPayHCEKit/build/distributions/mipayhcekit-${{ steps.meta.outputs.version }}-bundle.zip
           retention-days: 14
           if-no-files-found: error
 
@@ -157,7 +157,7 @@ jobs:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
-          BUNDLE_PATH="mipayhcekit/build/distributions/mipayhcekit-${SDK_VERSION}-bundle.zip"
+          BUNDLE_PATH="MiPayHCEKit/build/distributions/mipayhcekit-${SDK_VERSION}-bundle.zip"
           AUTH_TOKEN="$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 | tr -d '\n')"
           DEPLOYMENT_NAME="com.akinachan:mipayhcekit:${SDK_VERSION}"
 

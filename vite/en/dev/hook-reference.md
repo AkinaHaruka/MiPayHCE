@@ -36,7 +36,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion -> hyperos3 / hyperos4)
         ▲
         │ Bidirectional AIDL (oneway IMiPayHCEKitModule / sync IMiPayHCEKitHost)
         ▼
-Third-party MiPayHCEKitService (standalone :mipayhcekit SDK)
+Third-party MiPayHCEKitService (standalone :MiPayHCEKit SDK)
 ```
 
 ---

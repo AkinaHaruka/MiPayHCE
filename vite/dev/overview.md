@@ -30,13 +30,13 @@
 MiPayHCE 提供两套面向开发者的接入方式，解决不同的问题，同一个 APK 可以同时实现两者。
 
 - Extend HCE（扩展协议 v2）面向 HCE 服务自身的应用。应用通过导出 `ContentProvider`，在运行时向 MiPay 提供多张虚拟卡、封面图、单卡 UID / ATS、生物识别要求和切卡通知。
-- MiPayHCEKit（v1）面向第三方增强模块。模块通过 Maven Central 依赖 `com.akinachan:mipayhcekit`（或本地模块 `:mipayhcekit`）并继承 `MiPayHCEKitService`，通过双向 AIDL 连接到 `com.android.nfc`，可以为任意已有的标准或扩展 HCE 服务（包括其他开发者的应用）接收选卡、射频进出场、APDU 收发和充值按钮事件，并调用 MiPay 原生交易结果、余额栏与充值按钮界面，或借用 `com.android.nfc` 身份拉起自身及作用域内服务的组件。
+- MiPayHCEKit（v1）面向第三方增强模块。模块通过 Maven Central 依赖 `com.akinachan:mipayhcekit`（或本地模块 `:MiPayHCEKit`）并继承 `MiPayHCEKitService`，通过双向 AIDL 连接到 `com.android.nfc`，可以为任意已有的标准或扩展 HCE 服务（包括其他开发者的应用）接收选卡、射频进出场、APDU 收发和充值按钮事件，并调用 MiPay 原生交易结果、余额栏与充值按钮界面，或借用 `com.android.nfc` 身份拉起自身及作用域内服务的组件。
 
 | 对比项 | Extend HCE（v2） | MiPayHCEKit（v1） |
 | :--- | :--- | :--- |
 | 面向角色 | `HostApduService` 自身开发者 | 增强已有 HCE 服务的第三方模块开发者 |
 | 通信机制 | `ContentProvider` (`ContentResolver.call`) | 双向 AIDL（`oneway IMiPayHCEKitModule` + 同步 `IMiPayHCEKitHost`） |
-| SDK 依赖 | 无需引入 SDK，按协议实现 Provider | 引入 `com.akinachan:mipayhcekit`（Maven Central）或 `:mipayhcekit`，继承 `MiPayHCEKitService` |
+| SDK 依赖 | 无需引入 SDK，按协议实现 Provider | 引入 `com.akinachan:mipayhcekit`（Maven Central）或 `:MiPayHCEKit`，继承 `MiPayHCEKitService` |
 | 作用范围 | 仅作用于声明它的那个 `HostApduService` | 在「模块」页按静态、推荐或自由作用域选择任意标准或扩展 HCE 服务 |
 | 核心能力 | 动态多卡、`content://` 卡面、单卡 UID / ATS、生物识别、切卡回调 | 9 项异步事件通知、特权拉起组件、原生交易结果弹窗/灵动岛、余额与充值按钮覆盖 |
 | 数据保存 | MiPayHCE 缓存卡片快照与封面以便离线唤醒前显示 | MiPayHCE 不替模块保存业务数据，仅保存启用状态与作用域 |

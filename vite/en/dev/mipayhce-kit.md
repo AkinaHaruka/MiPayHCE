@@ -1,6 +1,6 @@
 # MiPayHCEKit (v1)
 
-MiPayHCEKit is a standalone Kotlin SDK module in `mipayhcekit/` at the repository root. Third-party developers add this dependency and subclass `MiPayHCEKitService` to add features to existing standard or extended HCE services over bidirectional AIDL.
+MiPayHCEKit is a standalone Kotlin SDK module in `MiPayHCEKit/` at the repository root. Third-party developers add this dependency and subclass `MiPayHCEKitService` to add features to existing standard or extended HCE services over bidirectional AIDL.
 
 The persistent `com.android.nfc` (or `com.google.android.nfc`) process hosts module bindings and permission checks, and talks to `com.miui.tsmclient` over a UID-verified internal Binder bridge. MiPayHCE does not store business data for third-party modules; it stores only each module's enabled flag and selected scope.
 
@@ -9,7 +9,7 @@ The persistent `com.android.nfc` (or `com.google.android.nfc`) process hosts mod
 AIDL interfaces live in their own `src/main/aidl/` folder, separate from the Kotlin wrapper classes under `src/main/java/`:
 
 ```text
-mipayhcekit/
+MiPayHCEKit/
 ├── build.gradle.kts
 ├── consumer-rules.pro
 └── src/main/
@@ -47,7 +47,7 @@ dependencies {
 
 ### Local module or AAR
 
-For local source debugging, you can also include `:mipayhcekit` directly or drop a locally built AAR into `libs/`. `consumer-rules.pro` keeps the AIDL stubs and every subclass of `MiPayHCEKitService` intact under R8.
+For local source debugging, you can also include `:MiPayHCEKit` directly or drop a locally built AAR into `libs/`. `consumer-rules.pro` keeps the AIDL stubs and every subclass of `MiPayHCEKitService` intact under R8.
 
 ## 2. Manifest declaration and scope modes
 

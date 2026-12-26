@@ -40,17 +40,17 @@ buildConfigField("int", "KIT_PROTOCOL_MAX_VERSION", "1")
 ```bash
 git clone https://github.com/AkinaHaruka/MiPayHCE.git
 cd MiPayHCE
-./gradlew :mipayhcekit:assembleDebug :mipayhcekit:assembleRelease :app:assembleDebug
+./gradlew :MiPayHCEKit:assembleDebug :MiPayHCEKit:assembleRelease :app:assembleDebug
 ```
 
-产物路径：`app/build/outputs/apk/debug/app-debug.apk`、`mipayhcekit/build/outputs/aar/`
+产物路径：`app/build/outputs/apk/debug/app-debug.apk`、`MiPayHCEKit/build/outputs/aar/`
 
 ### 打包与发布 MiPayHCEKit SDK
 
 本地生成符合 Sonatype Central Portal 规范的发布 bundle zip：
 
 ```bash
-./gradlew :mipayhcekit:zipCentralPortalBundle -Pmipayhcekit.version=1.0.0
+./gradlew :MiPayHCEKit:zipCentralPortalBundle -Pmipayhcekit.version=1.0.0
 ```
 
 推送 `kit-v*` 标签（例如 `git tag kit-v1.0.0 && git push origin kit-v1.0.0`）会触发 `.github/workflows/publish-sdk.yml`，自动完成 GPG 签名、bundle 校验并发布 `com.akinachan:mipayhcekit` 到 Maven Central。

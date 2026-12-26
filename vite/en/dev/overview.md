@@ -30,13 +30,13 @@ While an injected card is selected in MiPay or active as the default HCE card, M
 MiPayHCE offers two developer interfaces for different jobs. One APK can implement both at the same time.
 
 - Extend HCE (v2) is for an HCE service's own app. It exports a `ContentProvider` so MiPay can pull multiple cards, cover images, per-card UIDs and ATS values, biometric flags, and card-switch callbacks at runtime.
-- MiPayHCEKit (v1) is for third-party enhancement modules. A module depends on `com.akinachan:mipayhcekit` from Maven Central (or the local `:mipayhcekit` module), subclasses `MiPayHCEKitService`, and connects to `com.android.nfc` over bidirectional AIDL. It can target any existing standard or extended HCE service, including apps written by someone else, to receive selection, RF field, APDU, and recharge button events, display native MiPay transaction results and balance bars, or launch components in itself and its scoped HCE apps using `com.android.nfc`'s identity.
+- MiPayHCEKit (v1) is for third-party enhancement modules. A module depends on `com.akinachan:mipayhcekit` from Maven Central (or the local `:MiPayHCEKit` module), subclasses `MiPayHCEKitService`, and connects to `com.android.nfc` over bidirectional AIDL. It can target any existing standard or extended HCE service, including apps written by someone else, to receive selection, RF field, APDU, and recharge button events, display native MiPay transaction results and balance bars, or launch components in itself and its scoped HCE apps using `com.android.nfc`'s identity.
 
 | Aspect | Extend HCE (v2) | MiPayHCEKit (v1) |
 | :--- | :--- | :--- |
 | Intended developer | Author of the `HostApduService` | Author of a module that adds features to existing HCE services |
 | Transport | `ContentProvider` (`ContentResolver.call`) | Bidirectional AIDL (`oneway IMiPayHCEKitModule` + sync `IMiPayHCEKitHost`) |
-| SDK dependency | None; implement the provider contract | `com.akinachan:mipayhcekit` (Maven Central) or `:mipayhcekit`; subclass `MiPayHCEKitService` |
+| SDK dependency | None; implement the provider contract | `com.akinachan:mipayhcekit` (Maven Central) or `:MiPayHCEKit`; subclass `MiPayHCEKitService` |
 | Scope | Only the `HostApduService` that declares it | Any standard or extended HCE services chosen in the Modules tab (static, recommended, or unrestricted) |
 | Capabilities | Multi-card discovery, `content://` covers, per-card UID / ATS, biometrics, switch callbacks | 9 async event callbacks, privileged component launch, native transaction result UI/Island, balance bar and recharge button overlay |
 | Data storage | MiPayHCE caches card snapshots and covers for display before waking the app | MiPayHCE stores no business data for modules, only enabled state and scope |

@@ -62,7 +62,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":mipayhcekit"))
+    implementation(project(":MiPayHCEKit"))
 
     // libxposed API 102
     compileOnly("io.github.libxposed:api:102.0.0")

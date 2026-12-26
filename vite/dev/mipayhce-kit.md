@@ -1,15 +1,15 @@
 # MiPayHCEKit（v1）
 
-MiPayHCEKit 是放在仓库根目录 `mipayhcekit/` 下的独立 Kotlin SDK 模块。第三方开发者引入该模块并派生 `MiPayHCEKitService`，就可以通过双向 AIDL 增强设备上已有的标准或扩展 HCE 服务。
+MiPayHCEKit 是放在仓库根目录 `MiPayHCEKit/` 下的独立 Kotlin SDK 模块。第三方开发者引入该模块并派生 `MiPayHCEKitService`，就可以通过双向 AIDL 增强设备上已有的标准或扩展 HCE 服务。
 
 运行时由常驻的 `com.android.nfc`（或 `com.google.android.nfc`）进程托管连接和权限校验，并与 `com.miui.tsmclient` 通过受 UID 校验的内部 Binder 桥联动。MiPayHCE 不替第三方模块保存业务数据，只在本地和 `RemotePreferences` 里记录每个模块的启用开关和用户勾选的作用域。
 
 ## 1. 模块结构与接入依赖
 
-`mipayhcekit/` 的 AIDL 接口定义独立放在 `src/main/aidl/` 目录，Kotlin 封装代码放在 `src/main/java/`：
+`MiPayHCEKit/` 的 AIDL 接口定义独立放在 `src/main/aidl/` 目录，Kotlin 封装代码放在 `src/main/java/`：
 
 ```text
-mipayhcekit/
+MiPayHCEKit/
 ├── build.gradle.kts
 ├── consumer-rules.pro
 └── src/main/
@@ -47,7 +47,7 @@ dependencies {
 
 ### 本地模块或 AAR 接入
 
-如需本地源码联调，也可以在工程中引入 `:mipayhcekit` 模块，或将自行编译的 AAR 放入 `libs/` 目录。`consumer-rules.pro` 会自动保留 AIDL Stub 以及 `MiPayHCEKitService` 的子类，避免 R8 混淆破坏跨进程调用。
+如需本地源码联调，也可以在工程中引入 `:MiPayHCEKit` 模块，或将自行编译的 AAR 放入 `libs/` 目录。`consumer-rules.pro` 会自动保留 AIDL Stub 以及 `MiPayHCEKitService` 的子类，避免 R8 混淆破坏跨进程调用。
 
 ## 2. Manifest 声明与作用域模式
 

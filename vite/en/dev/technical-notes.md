@@ -40,17 +40,17 @@ Clone and build the SDK and debug APK:
 ```bash
 git clone https://github.com/AkinaHaruka/MiPayHCE.git
 cd MiPayHCE
-./gradlew :mipayhcekit:assembleDebug :mipayhcekit:assembleRelease :app:assembleDebug
+./gradlew :MiPayHCEKit:assembleDebug :MiPayHCEKit:assembleRelease :app:assembleDebug
 ```
 
-Outputs: `app/build/outputs/apk/debug/app-debug.apk`, `mipayhcekit/build/outputs/aar/`
+Outputs: `app/build/outputs/apk/debug/app-debug.apk`, `MiPayHCEKit/build/outputs/aar/`
 
 ### Packaging and publishing MiPayHCEKit
 
 Build a Sonatype Central Portal-compatible bundle zip locally:
 
 ```bash
-./gradlew :mipayhcekit:zipCentralPortalBundle -Pmipayhcekit.version=1.0.0
+./gradlew :MiPayHCEKit:zipCentralPortalBundle -Pmipayhcekit.version=1.0.0
 ```
 
 Pushing a `kit-v*` tag (for example, `git tag kit-v1.0.0 && git push origin kit-v1.0.0`) triggers `.github/workflows/publish-sdk.yml`, which signs the artifacts with GPG, verifies the bundle contents, and publishes `com.akinachan:mipayhcekit` to Maven Central.
