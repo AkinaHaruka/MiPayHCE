@@ -33,10 +33,20 @@ Services labeled `Extended · v2` offer both Add (Standard) and Add (Extended):
 - Extended services appear under Extended HCE Services on the Cards tab with dynamic card previews, manual refresh, enable/disable toggle, and removal.
 - Incompatible or unreachable services show a red `Unsupported` badge and disable Add (Extended).
 
+## Modules (MiPayHCEKit)
+
+Open the Modules tab to enable or disable installed MiPayHCEKit modules and pick which HCE services (standard or extended) each module applies to:
+
+- Modules with a static scope only let you pick services declared in their manifest. `com.android.nfc` intersects the selection against that declaration again at runtime.
+- Modules with a recommended scope pin matching services to the top with a Recommended badge, and still let you pick any HCE service.
+- Modules without a scope declaration let you pick any HCE service freely.
+
+MiPayHCE stores only the enabled flag and selected scope for each module; it does not store module business data.
+
 ## Usage and settings
 
 - Double-press the power button and swipe to your HCE card. Injected cards still show up when the wallet has no real cards.
 - In Xiaomi Smart cards settings, you can set an injected HCE card as your Default Card or use it with Smart Card Selection, scheduled time-slot switching, and geofencing. Both settings pages show your custom card thumbnails.
 - With a default HCE card configured, screen-off and lockscreen tapping are supported and can trigger MiPay's native swipe prompt or Dynamic Island notification.
 - Leaving the double-press picker, expanding the wallet, switching to a real card, or hitting the 65s timeout falls back to the default HCE card if one is set, or restores eSE routing otherwise. Toggling NFC or rebooting re-syncs the default HCE card automatically.
-- In MiPay HCE Settings, you can enable lockscreen fingerprint verification (`requireDeviceUnlock="true"`), require fingerprint verification per service (for both standard and extended services), and view the supported Extend protocol version range.
+- In MiPay HCE Settings, you can enable lockscreen fingerprint verification (`requireDeviceUnlock="true"`), require fingerprint verification per service (for both standard and extended services), and view the supported Extend and MiPayHCEKit protocol version ranges.

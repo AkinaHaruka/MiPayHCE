@@ -15,7 +15,8 @@ For complete hook tables, NCI PMIDs, and the `xposed/` directory layout, see [Ho
 
 - Only ISO 14443-4 (ISO-DEP / APDU) HCE services work here. MIFARE Classic sector/UID emulation is outside Android HCE's capabilities.
 - MiPayHCE queries only enabled Extended services when MiPay opens (`1500 ms` debounce, `1500 ms` per-call timeout, keeping cached cards on transient errors).
-- The hooks target `Smart cards 26.09.21.3.f` and `Nfc Service 15`; obfuscated class/method names in other HyperOS or MIUI builds may vary.
+- Hooks are split by `HyperOsVersion` into `hyperos3` and `hyperos4` branches with shared code under `xposed/common/`. Obfuscated class and method names in other HyperOS or MIUI builds may vary.
+- For third-party enhancement modules, see [MiPayHCEKit (v1)](/en/dev/mipayhce-kit). Balance overlays live strictly in volatile memory and clear on module unload or process restart.
 
 ## Building from source
 
@@ -25,19 +26,31 @@ Prerequisites:
 - Android SDK: `compileSdk 37`, `build-tools 36.0.0`
 - Android NDK: `27.2.12479018` (for the native `mipayhce_nci` library)
 
-The supported Extend protocol version range is configured in `app/build.gradle.kts`:
+The supported Extend protocol and MiPayHCEKit version ranges are configured in `app/build.gradle.kts`:
 
 ```kotlin
 buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
 buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
+buildConfigField("int", "KIT_PROTOCOL_MIN_VERSION", "1")
+buildConfigField("int", "KIT_PROTOCOL_MAX_VERSION", "1")
 ```
 
-Clone and build the debug APK:
+Clone and build the SDK and debug APK:
 
 ```bash
 git clone https://github.com/AkinaHaruka/MiPayHCE.git
 cd MiPayHCE
-./gradlew :app:assembleDebug
+./gradlew :mipayhcekit:assembleDebug :mipayhcekit:assembleRelease :app:assembleDebug
 ```
 
-Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`
+Outputs: `app/build/outputs/apk/debug/app-debug.apk`, `mipayhcekit/build/outputs/aar/`
+
+### Packaging and publishing MiPayHCEKit
+
+Build a Sonatype Central Portal-compatible bundle zip locally:
+
+```bash
+./gradlew :mipayhcekit:zipCentralPortalBundle -Pmipayhcekit.version=1.0.0
+```
+
+Pushing a `kit-v*` tag (for example, `git tag kit-v1.0.0 && git push origin kit-v1.0.0`) triggers `.github/workflows/publish-sdk.yml`, which signs the artifacts with GPG, verifies the bundle contents, and publishes `com.akinachan:mipayhcekit` to Maven Central.

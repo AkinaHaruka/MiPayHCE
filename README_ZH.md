@@ -42,6 +42,7 @@ MiPay HCE 是一个 LSPosed 模块，可以把手机里的 Android HCE 应用添
 - 用户手册：[mipayhce.akinachan.com/user/getting-started](https://mipayhce.akinachan.com/user/getting-started)
 - 开发者总则：[mipayhce.akinachan.com/dev/overview](https://mipayhce.akinachan.com/dev/overview)
 - 扩展 HCE 协议（v2）：[mipayhce.akinachan.com/dev/enhance-protocol](https://mipayhce.akinachan.com/dev/enhance-protocol)
+- MiPayHCEKit（v1）：[mipayhce.akinachan.com/dev/mipayhce-kit](https://mipayhce.akinachan.com/dev/mipayhce-kit)
 - 技术说明与构建：[mipayhce.akinachan.com/dev/technical-notes](https://mipayhce.akinachan.com/dev/technical-notes)
 - Hook 参考：[mipayhce.akinachan.com/dev/hook-reference](https://mipayhce.akinachan.com/dev/hook-reference)
 - 扩展能力样板项目：[AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)
