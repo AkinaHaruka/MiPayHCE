@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "MiPayHCE"
 include(":app")
+include(":mipayhcekit")
