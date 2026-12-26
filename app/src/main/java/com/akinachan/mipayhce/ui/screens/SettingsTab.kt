@@ -16,12 +16,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -39,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.akinachan.mipayhce.R
 import com.akinachan.mipayhce.data.bridge.XposedStatus
-import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.enhance.EnhanceProtocol
 import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
@@ -55,7 +61,9 @@ fun SettingsTab(
     cards: List<InjectedHceCard>,
     enhancedServices: List<EnhancedHceServiceConfig>,
     forcedFpServices: Set<String>,
-    onToggleForcedFpService: (String, Boolean) -> Unit
+    onToggleForcedFpService: (String, Boolean) -> Unit,
+    onRequestRequiredScope: () -> Unit = {},
+    onRefreshScopeStatus: () -> Unit = {}
 ) {
     var showForcedFpSheet by remember { mutableStateOf(false) }
     val addedServiceKeys = remember(cards, enhancedServices) {
@@ -212,6 +220,29 @@ fun SettingsTab(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                     Text(
+                        text = stringResource(R.string.settings_adapter_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = xposedStatus.adapterDisplayName?.let { displayName ->
+                            val id = xposedStatus.adapterId
+                            if (!id.isNullOrBlank()) "$displayName ($id)" else displayName
+                        } ?: stringResource(R.string.settings_adapter_unsupported),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                DynamicScopeSection(
+                    xposedStatus = xposedStatus,
+                    onRequestRequiredScope = onRequestRequiredScope,
+                    onRefreshScopeStatus = onRefreshScopeStatus
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    Text(
                         text = stringResource(R.string.settings_extend_version_label),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium
@@ -247,21 +278,6 @@ fun SettingsTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-                    Text(
-                        text = stringResource(R.string.settings_scope_label),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "${SharedConstants.PKG_TSM_CLIENT}\n${SharedConstants.PKG_ANDROID_NFC}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
@@ -276,5 +292,178 @@ fun SettingsTab(
             onToggleService = onToggleForcedFpService,
             onDismiss = { showForcedFpSheet = false }
         )
+    }
+}
+
+@Composable
+private fun DynamicScopeSection(
+    xposedStatus: XposedStatus,
+    onRequestRequiredScope: () -> Unit,
+    onRefreshScopeStatus: () -> Unit
+) {
+    val requiredPackages = remember(xposedStatus.requiredScopePackages) {
+        xposedStatus.requiredScopePackages.toList()
+    }
+    val hasMissing = xposedStatus.connected && xposedStatus.missingScopePackages.isNotEmpty()
+    val allGranted = xposedStatus.connected &&
+        requiredPackages.isNotEmpty() &&
+        xposedStatus.missingScopePackages.isEmpty()
+
+    val (badgeText, badgeContainer, badgeContent) = when {
+        !xposedStatus.connected -> Triple(
+            stringResource(R.string.settings_scope_status_disconnected),
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        xposedStatus.scopeRequestInProgress -> Triple(
+            stringResource(R.string.settings_scope_status_pending),
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        allGranted -> Triple(
+            stringResource(R.string.settings_scope_status_ready),
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer
+        )
+        hasMissing -> Triple(
+            stringResource(R.string.settings_scope_status_missing, xposedStatus.missingScopePackages.size),
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+        else -> Triple(
+            null,
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.settings_scope_label),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            if (badgeText != null) {
+                Surface(
+                    color = badgeContainer,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = badgeContent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            if (xposedStatus.connected) {
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = onRefreshScopeStatus,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.action_refresh_scope),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (requiredPackages.isEmpty()) {
+            Text(
+                text = stringResource(R.string.settings_scope_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (pkg in requiredPackages) {
+                    val granted = pkg in xposedStatus.grantedScopePackages
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (xposedStatus.connected) {
+                            Icon(
+                                imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (granted) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = pkg,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (xposedStatus.connected) {
+                            Text(
+                                text = stringResource(
+                                    if (granted) R.string.settings_scope_pkg_granted else R.string.settings_scope_pkg_missing
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (granted) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val scopeError = xposedStatus.lastScopeRequestError
+        if (!scopeError.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.msg_scope_request_failed_reason, scopeError),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        if (hasMissing && xposedStatus.dynamicScopeSupported) {
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onRequestRequiredScope,
+                enabled = !xposedStatus.scopeRequestInProgress,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (xposedStatus.scopeRequestInProgress) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(text = stringResource(R.string.action_request_scope))
+            }
+        }
     }
 }

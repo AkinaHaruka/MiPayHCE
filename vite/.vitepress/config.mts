@@ -39,7 +39,8 @@ export default defineConfig({
               { text: '扩展协议 (v2)', link: '/dev/enhance-protocol' },
               { text: 'MiPayHCEKit (v1)', link: '/dev/mipayhce-kit' },
               { text: '技术说明与构建', link: '/dev/technical-notes' },
-              { text: 'Hook 参考', link: '/dev/hook-reference' }
+              { text: 'Hook 参考', link: '/dev/hook-reference' },
+              { text: '系统适配器接入指南', link: '/dev/adapter-guide' }
             ]
           }
         ],
@@ -80,7 +81,8 @@ export default defineConfig({
               { text: 'Enhance Protocol (v2)', link: '/en/dev/enhance-protocol' },
               { text: 'MiPayHCEKit (v1)', link: '/en/dev/mipayhce-kit' },
               { text: 'Technical Notes & Building', link: '/en/dev/technical-notes' },
-              { text: 'Hook Reference', link: '/en/dev/hook-reference' }
+              { text: 'Hook Reference', link: '/en/dev/hook-reference' },
+              { text: 'System Adapter Guide', link: '/en/dev/adapter-guide' }
             ]
           }
         ]

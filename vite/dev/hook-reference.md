@@ -1,41 +1,47 @@
 # Hook 参考
 
 适用目标进程：`com.miui.tsmclient`（小米智能卡 / TSM）、`com.android.nfc` / `com.google.android.nfc`  
-API 框架：libxposed API 102
+API 框架：libxposed API 102（动态作用域 `staticScope=false`）
 
-本文档列出 MiPayHCE 安装的全部 Hook 点。每个条目均包含五个要素：**目标类与方法**（含混淆名与参数签名）、**原方法作用**、**Hook 行为**、**影响范围**与**设计目的**。
+本文档列出 MiPayHCE 当前 HyperOS 适配器安装的全部 Hook 点。每个条目均包含五个要素：**目标类与方法**（含混淆名与参数签名）、**原方法作用**、**Hook 行为**、**影响范围**与**设计目的**。新增其他手机系统的适配器请见[系统适配器接入指南](/dev/adapter-guide)。
 
 ## 跨进程架构
 
 ```text
-MiPayHCE App (RemotePreferences / 封面文件)
+MiPayHCE App (RemotePreferences / 封面文件 / 动态作用域 requestScope)
   │
-  ├── KEY_CARDS_JSON / KEY_ENHANCED_* ──► com.miui.tsmclient (HyperOS 3 / 4)
-  └── KEY_KIT_MODULES_JSON ─────────────► com.android.nfc (HyperOS 3 / 4)
+  ├── KEY_CARDS_JSON / KEY_ENHANCED_* ──► com.miui.tsmclient (HyperOsSystemAdapter)
+  └── KEY_KIT_MODULES_JSON ─────────────► com.android.nfc (HyperOsSystemAdapter)
 
-com.miui.tsmclient (HyperOsVersion 分派 hyperos3 / hyperos4)
-  ├── TsmCardStore + TsmEnhancedCardRepository + TsmSyntheticCardFactory
-  ├── TsmOrphanCardCleaner (集合 Diff 对账与孤儿配置自动回收)
-  ├── TsmCardManagerHook (CardInfoManager / CardInfo)
-  ├── TsmDaemonHook (InternalDaemonService / NfcEventMonitorService) ── persistent=true ──┐
-  ├── TsmQuickSwipeHook (SlideView / Preference / k7.n0|l7.l0 / DoubleClickActivity) ────┤
-  ├── TsmKitUiHook + TsmKitOverlayStore + TsmKitBridgeClient (余额 / 充值 / 交易结果)    │
-  └── TsmActivationNotifier ◄────────────────────────────────────────────────────────────┘
-        │                                       ▲
-        │ ACTION_SET_ACTIVE_HCE                 │ 内部 Binder 桥 (ITsmKitBridge / INfcKitBridge)
-        │ (含 EXTRA_SYNTHETIC_AID)              │ PendingIntent 校验 com.miui.tsmclient UID
-        ▼                                       ▼
-com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyperos4)
-  ├── NfcTargetStateManager (双槽位: default / transient)
-  ├── NfcRoutingController (HOST 路由 + Native NCI)
-  ├── EnhanceHceWakeHelper (ACTION_WAKE_ENHANCE_HCE 按需唤醒扩展服务)
-  ├── BaseNfcServiceHook + AidRoutingHook + HostEmulationHook
-  │     ├── RF_ON (仅纯默认卡模式) ──► TsmDaemonHook / NfcEventMonitorService
-  │     └── APDU ──► HceApduForwarder ◄──► 目标 HostApduService
-  └── KitRuntimeHub (KitConfigStore / KitModuleConnection / KitHostBinderImpl / KitTsmBridgeServer)
-        ▲
-        │ 双向 AIDL (oneway IMiPayHCEKitModule / sync IMiPayHCEKitHost)
-        ▼
+com.miui.tsmclient (SystemAdapterRegistry -> HyperOsSystemAdapter + HyperOsSymbols)
+  ├── Core: WalletFeatureController (implements WalletEventListener)
+  │     ├── WalletCardStore + WalletEnhancedCardRepository + CardCoverLoader (仅返回原图 Bitmap)
+  │     ├── OrphanCardPolicy (集合 Diff 对账与 500ms 防抖调度)
+  │     ├── ActivationBroadcaster (ACTION_SET_ACTIVE_HCE + 增强卡回调)
+  │     └── WalletKitBridgeClient + WalletKitOverlayStore
+  └── Adapter: HyperOsWalletInjector (implements WalletInjectionPort)
+        ├── HyperOsCardManagerHook + HyperOsSyntheticCardFactory
+        ├── HyperOsDaemonHook (InternalDaemonService / NfcEventMonitorService)
+        ├── HyperOsQuickSwipeHook + HyperOsSlideViewRenderer
+        ├── HyperOsOrphanCleaner (地理围栏 / 自定义时间 / util.r2|w2 / DaemonService)
+        └── wallet/kit/ (HyperOsKitUiHook / BalanceController / TransactionController / ReflectHelper)
+              │                                       ▲
+              │ ACTION_SET_ACTIVE_HCE                 │ 内部 Binder 桥 (ITsmKitBridge / INfcKitBridge)
+              │ (含 EXTRA_SYNTHETIC_AID)              │ PendingIntent 校验 adapter.walletPackages UID
+              ▼                                       ▼
+com.android.nfc / com.google.android.nfc (SystemAdapterRegistry -> HyperOsSystemAdapter)
+  ├── Core: NfcFeatureController (implements NfcEventListener)
+  │     ├── NfcTargetStateManager (双槽位: default / transient)
+  │     ├── HceApduForwarder ◄──► 目标 HostApduService
+  │     ├── EnhanceHceWakeHelper (ACTION_WAKE_ENHANCE_HCE 按需唤醒扩展服务)
+  │     └── KitRuntimeHub (KitConfigStore / KitModuleConnection / KitHostBinderImpl / KitWalletBridgeServer)
+  └── Adapter: HyperOsNfcInjector (implements NfcInjectionPort)
+        ├── HyperOsNfcServiceHooks (NfcService / MiNfcAdapterService 优先直查 + declaredClasses 回退)
+        ├── HyperOsNfcRoutingExecutor (HOST 路由 + Native NCI + 30ms discovery 暂停/恢复)
+        └── adapter/aosp/ (AospAidRoutingInjector / AospHostEmulationInjector)
+              ▲
+              │ 双向 AIDL (oneway IMiPayHCEKitModule / sync IMiPayHCEKitHost)
+              ▼
 第三方 MiPayHCEKitService (独立 :MiPayHCEKit SDK)
 ```
 
@@ -43,9 +49,9 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 ## `com.miui.tsmclient` Hook 详解
 
-### 卡片管理与安全防线（`TsmCardManagerHook.kt`）
+### 卡片管理与安全防线（`HyperOsCardManagerHook.kt`）
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/common/tsm/hook/TsmCardManagerHook.kt`
+对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsCardManagerHook.kt`
 
 #### 1. `CardInfoManager#hasCard()`
 - **目标类与方法**：`com.miui.tsmclient.entity.CardInfoManager#hasCard()`
@@ -99,15 +105,15 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 - **影响范围**：所有针对单张卡片触发的云端接口、eSE 终端通信与卡片生命周期操作。
 - **设计目的**：作为**安全防线二**，彻底阻断虚拟卡误触 eSE 硬件或小米云端同步/删除接口，避免影响真实交通卡、门禁卡与云端数据。
 
-#### 虚拟卡构造说明（`TsmSyntheticCardFactory.kt`）
+#### 虚拟卡构造说明（`HyperOsSyntheticCardFactory.kt`）
 
-`app/src/main/java/com/akinachan/mipayhce/xposed/common/tsm/store/TsmSyntheticCardFactory.kt` 构造 `MifareCardInfo` 时设置关键字段：`mCardType = "MIFARE_ENTRANCE"`、`mCardGroupId = 3`、`mMifareCardType = 7`（`CARD_TYPE_ONLINE_CPU`，满足 `isMiFareCard() == true` 且 `isM1Card() == false`，同时避开 `convert()` 中的车钥匙转换）、`mApplyStatus = "ISSUED"`、`mHasIssue = true`、`mTechType = 7`、`mCardArt = syntheticAid`，并将 `isSupportBackup`、`isBackedUp`、`isDeletable`、`isSupportDownload`、`isSupportQueryTransRecord`、`isSupportRecharge`、`isCustomizable`、`mIsSupportPersonalArt` 全部置为 `false`。
+`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsSyntheticCardFactory.kt` 构造 `MifareCardInfo` 时设置关键字段：`mCardType = "MIFARE_ENTRANCE"`、`mCardGroupId = 3`、`mMifareCardType = 7`（`CARD_TYPE_ONLINE_CPU`，满足 `isMiFareCard() == true` 且 `isM1Card() == false`，同时避开 `convert()` 中的车钥匙转换）、`mApplyStatus = "ISSUED"`、`mHasIssue = true`、`mTechType = 7`、`mCardArt = syntheticAid`，并将 `isSupportBackup`、`isBackedUp`、`isDeletable`、`isSupportDownload`、`isSupportQueryTransRecord`、`isSupportRecharge`、`isCustomizable`、`mIsSupportPersonalArt` 全部置为 `false`。
 
 ---
 
-### 后台守护与 `RF_ON` 联动（`TsmDaemonHook.kt`）
+### 后台守护与 `RF_ON` 联动（`HyperOsDaemonHook.kt`）
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/hook/TsmDaemonHook.kt`、`app/src/main/java/com/akinachan/mipayhce/xposed/hyperos4/tsm/hook/TsmDaemonHook.kt`
+对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsDaemonHook.kt`（通过 `HyperOsSymbols` 参数化）
 
 > HyperOS 4 方法名差异：`h3(Intent)` 对应 `o3(Intent)`，`A3(Intent)` 对应 `G3(Intent)`，`WeakReference<Context>` 的 JADX 名称额外包含 `f11906a`。
 
@@ -158,13 +164,13 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 - **影响范围**：`com.miui.nfc.action.RF_ON` 广播/服务启动后的弹窗与灵动岛/Simple Swipe 通知响应流程。
 - **设计目的**：让没有任何实体 eSE 卡的设备在默认 HCE 卡贴卡触发 `RF_ON` 时，也能正常拉起小米原生刷卡页面或灵动岛通知。
 
-> 字段解析说明：`InternalDaemonService$b` 中持有 `Context` 的 `WeakReference` 字段在反编译输出中被 JADX 重命名为 `f12145a`，真机上为混淆名 `a`。`TsmDaemonHook.getBinderContext()` 按 `a` → `f12145a` → 首个可赋值给 `WeakReference` 的声明字段顺序动态解析。
+> 字段解析说明：`InternalDaemonService$b` 中持有 `Context` 的 `WeakReference` 字段在反编译输出中被 JADX 重命名为 `f12145a`（OS3）/ `f11906a`（OS4），真机上为混淆名 `a`。`HyperOsDaemonHook.getBinderContext()` 按 `HyperOsSymbols.daemonBinderContextFields` 顺序查找，找不到时回退到首个可赋值给 `WeakReference` 的声明字段。
 
 ---
 
-### 刷卡界面、设置页图标与指纹门控（`TsmQuickSwipeHook.kt`）
+### 刷卡界面、设置页图标与指纹门控（`HyperOsQuickSwipeHook.kt`）
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/hook/TsmQuickSwipeHook.kt`、`app/src/main/java/com/akinachan/mipayhce/xposed/hyperos4/tsm/hook/TsmQuickSwipeHook.kt`
+对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsQuickSwipeHook.kt`、`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsSlideViewRenderer.kt`（通过 `HyperOsSymbols` 参数化）
 
 > HyperOS 4 符号差异：`ExtendTextPreference#f1` 为 `g1`；`com.miui.tsmclient.util.f3` 为 `l3`；`k7.n0#E7()` 为 `l7.l0#m7()`（字段 `H0` 为 `J0`，`f14164a` 为 `f14132a`）；`k7.n0#Z6(CardInfo)` 为 `l7.l0#I6(CardInfo)`。
 
@@ -233,9 +239,11 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 ---
 
-### MiPayHCEKit 原生 UI 与桥接（`TsmKitUiHook.kt` / `TsmKitHookSpec.kt`）
+### MiPayHCEKit 原生 UI 与桥接（`wallet/kit/` / `HyperOsSymbols.kt`）
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/common/kit/tsm/TsmKitUiHook.kt`、`TsmKitHookSpec.kt`、`TsmKitBridgeClient.kt`、`TsmKitOverlayStore.kt`
+对应文件：
+- 功能层：`app/src/main/java/com/akinachan/mipayhce/xposed/core/kit/wallet/WalletKitBridgeClient.kt`、`WalletKitOverlayStore.kt`
+- 注入层：`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/kit/` 下的 `HyperOsKitUiHook.kt`、`HyperOsKitBalanceController.kt`、`HyperOsKitTransactionController.kt`、`HyperOsKitReflectHelper.kt`，以及 `HyperOsSymbols.kt`
 
 | 逻辑项 | HyperOS 3 (`HYPER_OS_3`) | HyperOS 4 (`HYPER_OS_4`) |
 | :--- | :--- | :--- |
@@ -251,7 +259,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 #### 21b. `Application#onCreate()` / `CardInfoManager#getAll`（早期上下文捕获与桥注册）
 - **目标类与方法**：`android.app.Application#onCreate()`、`com.miui.tsmclient.entity.CardInfoManager#getAll(CacheLauncher)`
 - **原方法作用**：初始化应用进程与卡片列表查询。
-- **Hook 行为**：获取 `Application` / `mContext` 后调用 `TsmKitBridgeClient.ensureRegistered(ctx)`，附带 `PendingIntent.FLAG_IMMUTABLE` 身份凭据向 `com.android.nfc`（及 `com.google.android.nfc`）发送 `ACTION_REGISTER_TSM_KIT_BRIDGE` 并注册 `ITsmKitBridge.Stub`。
+- **Hook 行为**：获取 `Application` / `mContext` 后通过 `listener.onWalletContextReady(ctx)` 触发 `WalletKitBridgeClient.ensureRegistered(ctx)`，附带 `PendingIntent.FLAG_IMMUTABLE` 身份凭据向 `adapter.nfcPackages` 发送 `ACTION_REGISTER_TSM_KIT_BRIDGE` 并注册 `ITsmKitBridge.Stub`。
 - **影响范围**：`com.miui.tsmclient` 主进程生命周期早期。
 - **设计目的**：无需用户先打开双击选卡页，也能在后台完成 NFC 与 TSM 的双向 Binder 桥握手并同步易失内存余额覆盖表。
 
@@ -266,7 +274,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 - **目标类与方法**：`k7.n0#n7(boolean)` / `v9()`（OS3），`l7.l0#W6(boolean)` / `Z8()`（OS4）
 - **原方法作用**：控制卡片下方 `layout_balance_reminder` 余额栏与 `btn_balance_reminder_recharge` 充值按钮的布局和显隐；折叠屏状态变化时 `toggleFlipUi` 会重新设置充值按钮可见性。
 - **Hook 行为**：保持合成卡为 `MifareCardInfo`（不修改 `isTransCard()` 与 `isSupportRecharge`）。当卡堆未展开且当前为合成卡时：
-  - 若 `TsmKitOverlayStore` 中存在该 `syntheticAid` 的覆盖项，同步写入 `cardInfo.mCardBalance`，定位 `layout_balance_reminder` 并调用模糊管理器，直接使用 `trans_card_balance_reminder_content` 格式化余额（避开原生 `w4`/`n4` 的 `-100` 至 `1000` 元区间截断），按 `showRechargeButton && !isFlipTinyScreen` 设置充值按钮显隐；首次显示时触发 `U8` / `z8` 淡入动画。
+  - 若 `WalletKitOverlayStore`（经 `listener.getBalanceOverlay(aid)`）中存在该 `syntheticAid` 的覆盖项，同步写入 `cardInfo.mCardBalance`，定位 `layout_balance_reminder` 并调用模糊管理器，直接使用 `trans_card_balance_reminder_content` 格式化余额（避开原生 `w4`/`n4` 的 `-100` 至 `1000` 元区间截断），按 `showRechargeButton && !isFlipTinyScreen` 设置充值按钮显隐；首次显示时触发 `U8` / `z8` 淡入动画。
   - 若无覆盖项，清空动画并隐藏 `layout_balance_reminder`。
   - 在 `<toggleFlipUi>()` 返回后，若当前为合成卡且未开启充值按钮，再次强制隐藏充值按钮。
   - 收到 `updateCardBalance` 实时通知时，若余额栏已显示则直接原地更新文案与按钮显隐，避免重复闪烁；若在显示与隐藏间切换，则重调 `<updateBalance>(true)` 与 `repositionFingerLayerMethod` / `repositionSwipeResourcesMethod`。
@@ -276,7 +284,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 #### 21e. `<rechargeClickListener>#b(View)`
 - **目标类与方法**：`k7.n0$h#b(View)`（OS3）/ `l7.l0$h#b(View)`（OS4）
 - **原方法作用**：在 `OnValidClickListener` 850ms 防抖之后处理充值按钮点击，解除锁屏并跳转到 `RechargeActivity` 或门禁设置页。
-- **Hook 行为**：通过字段类型反查外层 `SwitchCardFragment`，读取当前 `H0`/`J0` 卡片的 `mAid`。命中合成 AID 时调用 `bridgeClient.notifyChargeButtonPressed(ctx, aid)` 并跳过原方法返回 `null`。
+- **Hook 行为**：通过字段类型反查外层 `SwitchCardFragment`，读取当前 `H0`/`J0` 卡片的 `mAid`。命中合成 AID 时调用 `listener.onRechargeButtonClicked(ctx, aid)`（内部转发至 `WalletKitBridgeClient.notifyChargeButtonPressed`）并跳过原方法返回 `null`。
 - **影响范围**：双击选卡页充值按钮点击行为。
 - **设计目的**：保留原生防抖，阻断小米钱包原生充值/设置跳转，并把点击事件通过 `INfcKitBridge` 转发给作用域内的 MiPayHCEKit 模块。
 
@@ -308,14 +316,16 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 ## `com.android.nfc` / `com.google.android.nfc` Hook 详解
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/BaseNfcServiceHook.kt`（以及 `hyperos3/nfc/NfcServiceHook.kt`、`hyperos4/nfc/NfcServiceHook.kt`）
+对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/nfc/`（`HyperOsNfcInjector.kt`、`HyperOsNfcServiceHooks.kt`、`HyperOsNfcRoutingExecutor.kt`）与 `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/aosp/`（`AospAidRoutingInjector.kt`、`AospHostEmulationInjector.kt`、`AospNfcRoutingConstants.kt`）。
+
+`HyperOsNfcServiceHooks.hookSeRoutingBridge()` 统一采用 HyperOS 4 的定位策略：先直查 `com.android.nfc.NfcService$MiNfcAdapterService`，失败或方法缺失时回退遍历 `NfcService.declaredClasses`（逐类隔离 `try-catch`）。
 
 > **系统默认钱包联动**：NFC 侧的全部路由劫持、`RF_ON` 联动、APDU 转发与自定义 UID/ATS 仅在系统真实默认钱包为**小米钱包**（`ROUTE_ID_SMX = 1`）时生效；切换到 **HCE 钱包**（`0`）或其他非小米钱包时，模块自动暂停接管并复位自定义 UID/ATS，完全恢复为 Android 原生行为。
 
 #### 22. `NfcService` 所有构造函数
 - **目标类与方法**：`com.android.nfc.NfcService` 的全部声明构造函数
 - **原方法作用**：初始化系统 NFC 服务实例、底层 `DeviceHost` 与内部上下文。
-- **Hook 行为**：先放行原构造函数，随后缓存 `nfcServiceInstance` 与 `nfcContext`（从构造参数或 `mContext` 字段获取），调用 `kitRuntimeHub.attachContext(ctx)`，并按 `RECEIVER_EXPORTED`（API 33+）幂等注册监听 `ACTION_SET_ACTIVE_HCE`、`ACTION_WAKE_ENHANCE_HCE`（`EnhanceHceWakeHelper`）与 `ACTION_REGISTER_TSM_KIT_BRIDGE`（`KitTsmBridgeServer`）的广播接收器；在安装 Hook 时同步解析 `sendData`、`isNfcEnabled`、`getNciVersion`、`computeRoutingParameters`、`commitRouting`、`applyRouting_ext` 方法句柄。
+- **Hook 行为**：先放行原构造函数，随后缓存 `nfcServiceInstance` 与 `nfcContext`（从构造参数或 `mContext` 字段获取），调用 `listener.onNfcServiceReady(ctx)` 以初始化 `KitRuntimeHub` 并按 `RECEIVER_EXPORTED`（API 33+）幂等注册监听 `ACTION_SET_ACTIVE_HCE`、`ACTION_WAKE_ENHANCE_HCE`（`EnhanceHceWakeHelper`）与 `ACTION_REGISTER_TSM_KIT_BRIDGE`（`KitWalletBridgeServer`）的广播接收器；在安装 Hook 时同步解析 `sendData`、`isNfcEnabled`、`getNciVersion`、`computeRoutingParameters`、`commitRouting`、`applyRouting_ext` 方法句柄。
 - **影响范围**：整个 `com.android.nfc` / `com.google.android.nfc` 进程内的控制入口与状态广播接收。
 - **设计目的**：为 TSM 跨进程广播建立控制通道，并拿到后续执行路由提交、启停 discovery 及回传 APDU 响应所需的反射句柄。
 
@@ -336,7 +346,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 #### 24b. `NfcService$*#setSeRouting(int)`
 - **目标类与方法**：`com.android.nfc.NfcService` 任意内部类中的 `setSeRouting(int)`（`MiNfcAdapterService` AIDL 实现）
 - **原方法作用**：在系统设置中切换默认钱包（`0 = HCE 钱包`、`1 = 小米钱包/eSE`、`2 = SIM`），写入 `PREF_SET_DEFAULT_ROUTE_ID` 并清空重算/提交 NFCC 路由表。
-- **Hook 行为**：调用原方法期间临时将 `walletSwitchBypass` 置为 `true`，确保系统自身的 `setDefaultWallet`、`onNfcEnabled`、`computeRoutingParameters`、`commitRouting` 完全按原生流程执行；在 `finally` 复位后读取真实默认钱包值并调用 `stateManager.onSystemWalletChanged(nowMiWallet)`。切离小米钱包时清空临时槽位与延迟任务、解绑转发器并调用 `resetNativeUidAndAtsIfNeeded()` 复位 UID/ATS；切回小米钱包且无临时目标时自动重新激活已缓存的 `defaultTarget`。
+- **Hook 行为**：调用原方法期间临时将 `walletSwitchBypass` 置为 `true`，确保系统自身的 `setDefaultWallet`、`onNfcEnabled`、`computeRoutingParameters`、`commitRouting` 完全按原生流程执行；在 `finally` 复位后读取真实默认钱包值并调用 `listener.onSystemWalletChanged(nowMiWallet)`。切离小米钱包时清空临时槽位与延迟任务、解绑转发器并调用 `resetRadioIdentity()` 复位 UID/ATS；切回小米钱包且无临时目标时自动重新激活已缓存的 `defaultTarget`。
 - **影响范围**：系统设置切换默认钱包后的全局 NFC 路由、Discovery、`RF_ON` 弹窗、APDU 转发与自定义 UID/ATS 状态。
 - **设计目的**：确保用户选择“使用 HCE 钱包”时 100% 恢复 Android 原生刷卡体验（不再弹 MiPay、不残留自定义 UID/ATS），切回“使用小米钱包”时无缝恢复接管。
 
@@ -357,7 +367,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 #### 27. `NfcService#computeAndSetRoutingParameters()`
 - **目标类与方法**：`com.android.nfc.NfcService#computeAndSetRoutingParameters()`
 - **原方法作用**：计算并向 `mDeviceHost` 写入协议路由与技术路由条目。
-- **Hook 行为**：存在有效 HCE 目标时跳过原方法，改为调用 `routingController.applyHostProtocolAndTechRouting(this)`：通过 `mDeviceHost.setRoutingEntry(...)` 将 Protocol ISO-DEP（`2, 1`）与 Tech A/B/F（`1, 7`）路由到 `HOST (0)` 且电源位设为 `0x39`（若 `getNciVersion() == 16` 即 NCI 1.0，同时设置 `(2, 32, 0, 0x39)` 与 `(2, 4, 0, 1)`）。无目标时放行原方法。
+- **Hook 行为**：存在有效 HCE 目标时跳过原方法，改为调用 `routingExecutor.applyHostProtocolAndTechRouting(this)`：通过 `mDeviceHost.setRoutingEntry(...)` 将 Protocol ISO-DEP（`2, 1`）与 Tech A/B/F（`1, 7`）路由到 `HOST (0)` 且电源位设为 `0x39`（若 `getNciVersion() == 16` 即 NCI 1.0，同时设置 `(2, 32, 0, 0x39)` 与 `(2, 4, 0, 1)`）。无目标时放行原方法。
 - **影响范围**：NFCC 中 ISO-DEP 协议和 Tech A/B/F 的硬件级路由归属。
 - **设计目的**：确保射频场激活后通信链路直接落到 Host（DH）而非被 eSE 接管。
 
@@ -401,27 +411,29 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 ---
 
-## MiPayHCEKit NFC 运行时（`xposed/common/kit/nfc/`）
+## MiPayHCEKit NFC 运行时（`xposed/core/kit/nfc/`）
 
 `KitRuntimeHub` 在 `com.android.nfc` 内协调第三方模块的双向 AIDL 会话，不新增额外 Hook 点：
 
 - `KitConfigStore`：监听 `RemotePreferences` 的 `KEY_KIT_MODULES_JSON` 与 `KEY_CARDS_JSON`，运行时通过 `PackageManager.queryIntentServices`（`setPackage` + 精确组件匹配）复核 `ACTION_MODULE_SERVICE`、版本兼容性、模块 UID 与 `META_DATA_STATIC_SCOPE` 交集，并解析标准/扩展 `cardId` 对应的 `serviceKey`。
 - `KitModuleConnection`：按模块维护 `bindServiceAsUser` 生命周期与独立单线程守护队列（`MiPayHCEKit-Disp-<shortName>`），断线按退避间隔（1s 至 30s）自动重连，卸载时先使宿主 Binder 失效并清理易失余额，再异步发送 `onModuleUnloaded` 并在 300ms 后解绑。
 - `KitHostBinderImpl`：每个绑定会话独占一个 `IMiPayHCEKitHost.Stub`，每次调用校验会话活跃态、`Binder.getCallingUid()` 与最新生效作用域；`startActivity` / `startService` 强制要求显式非空 `ComponentName`、`selector == null`、包名位于模块自身或生效作用域内，并剥离 4 个 `FLAG_GRANT_*_URI_PERMISSION` 标志位后在 `Binder.clearCallingIdentity()` 下按当前用户启动。
-- `KitTsmBridgeServer`：接收 `ACTION_REGISTER_TSM_KIT_BRIDGE` 时验证 `PendingIntent` 的 `creatorPackage` 与 `creatorUid` 等于 `com.miui.tsmclient` 的 UID；`INfcKitBridge#onChargeButtonPressed` 同样校验调用方 UID。易失余额覆盖表仅存内存（`ConcurrentHashMap`），在 TSM 连接时通过 `syncBalanceOverlays` 同步。
+- `KitWalletBridgeServer`：接收 `ACTION_REGISTER_TSM_KIT_BRIDGE` 时验证 `PendingIntent` 的 `creatorPackage` 与 `creatorUid` 匹配当前 `SystemAdapter.walletPackages` 中的钱包 UID；`INfcKitBridge#onChargeButtonPressed` 同样校验调用方 UID。易失余额覆盖表仅存内存（`ConcurrentHashMap`），在钱包连接时通过 `syncBalanceOverlays` 同步。
 
 ---
 
-## 孤儿配置自动回收（`TsmOrphanCardCleaner`）
+## 孤儿配置自动回收（`OrphanCardPolicy` / `HyperOsOrphanCleaner`）
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/store/TsmOrphanCardCleaner.kt`、`app/src/main/java/com/akinachan/mipayhce/xposed/hyperos4/tsm/store/TsmOrphanCardCleaner.kt`
+对应文件：
+- 功能层策略：`app/src/main/java/com/akinachan/mipayhce/xposed/core/wallet/store/OrphanCardPolicy.kt`
+- HyperOS 清理实现：`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsOrphanCleaner.kt`
 
-`TsmOrphanCardCleaner` 不是独立的 Hook 类，而是由 `TsmCardStore`（配置变更回调 `onCardsChanged`）、`TsmCardManagerHook#getAll` 与 `TsmDaemonHook#A3` 共同驱动的后台单线程（`MiPayHCE-GC`）对账器，带 500ms 防抖。对账时通过集合 Diff 区分“已删除”与“已停用或已删除”两类合成 AID（增强服务仅在当前会话 `get_cards` 确认成功后才清理缺失的子卡）：
+`OrphanCardPolicy` 在后台单线程（`MiPayHCE-GC`）带 500ms 防抖运行，由 `WalletCardStore`（配置变更回调）与 `WalletFeatureController.onSystemStateSynced` 驱动。它通过集合 Diff 区分“已删除”与“已停用或已删除”两类合成 AID（增强服务仅在当前会话 `get_cards` 确认成功后才清理缺失的子卡），然后调用 `WalletInjectionPort.cleanupOrphanCards(...)`：
 
-- **地理围栏清理**：读取 `com.miui.tsmclient.geofence.b#k(Context)` 中的围栏 Map，对已删除合成 AID 调用 `com.miui.tsmclient.geofence.g#p().i(aid)` 移除对应围栏。
+- **地理围栏清理**：读取 `com.miui.tsmclient.geofence.b#k(Context)` 中的围栏 Map（兼容 `a` / `f11081a` / `f11289a`），对已删除合成 AID 调用 `com.miui.tsmclient.geofence.g#p().i(aid)` 移除对应围栏。
 - **自定义时间段清理**：读取 `RfCardsCustomTimeManager#getInstance(Context).getCustomTimeCards()`，对已删除合成 AID 调用 `delete(aid)`。
-- **默认卡与快捷选卡清理**：通过 `com.miui.tsmclient.util.r2` 检查默认射频卡（`h`/`v`）与智能快捷卡（`j`/`t`，键名 `key_rf_intelligent_quick_card_aid`），命中已停用或已删除合成 AID 时清空偏好。
-- **激活记录与路由释放**：检查 `InternalDaemonService$a#d()`，命中时调用 `c()` 清空并执行 `notifier.deactivateDefault(context)` 交还路由；以上任一状态发生变更时，最后调用 `DaemonService#i(Context)` 触发 `INIT_SE_CARDS` 重新同步。
+- **默认卡与快捷选卡清理**：通过 `HyperOsSymbols.prefUtilClass`（OS3 为 `com.miui.tsmclient.util.r2`，OS4 为 `com.miui.tsmclient.util.w2`）检查默认射频卡（`h`/`v`）与智能快捷卡（`j`/`t`，键名 `key_rf_intelligent_quick_card_aid`），命中已停用或已删除合成 AID 时清空偏好。
+- **激活记录与路由释放**：检查 `InternalDaemonService$a#d()`，命中时调用 `c()` 清空并触发 `onCardDeactivated(..., ActivationMode.PERSISTENT)` 交还路由；以上任一状态发生变更时，最后调用 `DaemonService#i(Context)` 触发 `INIT_SE_CARDS` 重新同步。
 
 ---
 
@@ -429,7 +441,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 - **JNI 入口**：`com.akinachan.mipayhce.xposed.common.nfc.NciNativeBridge`。因为 `app/src/main/native/jni/nci_jni_bridge.cpp` 使用静态 JNI 符号名，该类固定保留在 `xposed.common.nfc` 包下。
 - **符号解析**：`app/src/main/native/nci/nci_symbol_resolver.cpp` 通过 `dl_iterate_phdr` 遍历内存中 `PT_DYNAMIC` 的 `DT_GNU_HASH` / `DT_HASH`（要求 `st_shndx != SHN_UNDEF`）定位 `NFA_SetConfig`，兼容 `NQNfcNci-v1.apk` 内非零偏移 `mmap` 加载的 `.so`。
-- **更新时机**：`NfcRoutingController.reapplyNfccRouting()` 在 `isActivate` 时先发送 `MSG_TECH_AUTO_RECOVERY (1001)`，完成 `commitRouting()` 后暂停 discovery（`applyRouting_ext(false)`），写入 NCI 参数，等待 30ms 再恢复 discovery（`applyRouting_ext(true)`）。
+- **更新时机**：`HyperOsNfcRoutingExecutor.reapplyRouting()` 在 `APPLY_TARGET` 时先发送 `MSG_TECH_AUTO_RECOVERY (1001)`，完成 `commitRouting()` 后暂停 discovery（`applyRouting_ext(false)`），调用 `setCustomUid` / `setCustomAts` 写入 NCI 参数，等待 30ms 再恢复 discovery（`applyRouting_ext(true)`）。
 
 | 参数名 | NCI PMID | 用途与恢复策略 |
 | :--- | :--- | :--- |
@@ -442,7 +454,7 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 ## 双槽位状态机
 
-对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/state/NfcTargetStateManager.kt`
+对应文件：`app/src/main/java/com/akinachan/mipayhce/xposed/core/nfc/state/NfcTargetStateManager.kt`
 
 | 接收广播 | `transientTarget` 状态 | 行为 |
 | :--- | :--- | :--- |
@@ -459,56 +471,70 @@ com.android.nfc / com.google.android.nfc (HyperOsVersion 分派 hyperos3 / hyper
 
 ```text
 app/src/main/aidl/com/akinachan/mipayhce/xposed/common/kit/
-├── INfcKitBridge.aidl                  # TSM -> NFC 内部 oneway 桥（充值按钮事件）
-└── ITsmKitBridge.aidl                  # NFC -> TSM 内部 oneway 桥（交易结果 / 余额同步）
+├── INfcKitBridge.aidl                  # 钱包 -> NFC 内部 oneway 桥（充值按钮事件）
+└── ITsmKitBridge.aidl                  # NFC -> 钱包 内部 oneway 桥（交易结果 / 余额同步）
 
 app/src/main/java/com/akinachan/mipayhce/xposed/
-├── MiPayHceModule.kt                   # libxposed 入口，按 HyperOsVersion 分派 OS3 / OS4 Hook
+├── MiPayHceModule.kt                   # libxposed 入口，通过 SystemAdapterRegistry 分派
 ├── common/
-│   ├── HyperOsVersion.kt               # 读取 ro.mi.os.version.name 区分 HyperOS 3 / 4
 │   ├── ReflectUtils.kt                 # 反射读写字段与 JSON 工具
-│   ├── kit/
-│   │   ├── nfc/
-│   │   │   ├── KitConfigStore.kt       # 远程配置监听、静态作用域交集与 UID 校验
-│   │   │   ├── KitHostBinderImpl.kt    # 每会话 IMiPayHCEKitHost 实现与特权 Intent 校验
-│   │   │   ├── KitModuleConnection.kt  # 模块绑定、退避重连与单线程事件派发
-│   │   │   ├── KitRuntimeHub.kt        # NFC 侧 MiPayHCEKit 总调度
-│   │   │   └── KitTsmBridgeServer.kt   # 受 UID 校验的 TSM 内部桥与易失余额表
-│   │   └── tsm/
-│   │       ├── TsmKitBridgeClient.kt   # TSM 侧桥注册（PendingIntent 身份）与重连
-│   │       ├── TsmKitHookSpec.kt       # HyperOS 3 / 4 混淆符号配置表
-│   │       ├── TsmKitOverlayStore.kt   # TSM 侧易失内存余额覆盖表
-│   │       └── TsmKitUiHook.kt         # 余额栏、充值按钮、交易结果与上报拦截 Hook
+│   └── nfc/
+│       └── NciNativeBridge.kt          # JNI 桥接（包名固定以匹配静态 JNI 符号）
+├── core/                               # 功能层（无 ROM 类名、混淆符号或 View 依赖）
+│   ├── port/
+│   │   ├── PortModels.kt               # RoutingAction / ActivationMode / CardCategory 等纯模型
+│   │   ├── SystemAdapter.kt            # 系统适配器入口接口
+│   │   ├── NfcInjectionPort.kt         # NFC 注入能力接口与 NfcEventListener
+│   │   └── WalletInjectionPort.kt      # 钱包注入能力接口与 WalletEventListener
 │   ├── nfc/
-│   │   ├── BaseNfcServiceHook.kt       # NfcService 公共 Hook、广播分发与 KitRuntimeHub 接入
-│   │   ├── EnhanceHceWakeHelper.kt     # ACTION_WAKE_ENHANCE_HCE 唤醒扩展 HCE 服务
-│   │   ├── NciNativeBridge.kt          # JNI 桥接（包名固定以匹配静态 JNI 符号）
-│   │   ├── forward/
-│   │   │   └── HceApduForwarder.kt     # 跨用户 bind 目标 HostApduService、转发 APDU 与回传通知
-│   │   ├── hook/
-│   │   │   ├── AidRoutingHook.kt       # AidRoutingManager.configureRouting Hook
-│   │   │   └── HostEmulationHook.kt    # HostEmulationManager Hook 与射频/APDU 事件派发
-│   │   ├── routing/
-│   │   │   └── NfcRoutingController.kt # Host 协议/技术路由、commitRouting、NCI UID/ATS 下发
-│   │   └── state/
-│   │       ├── ActiveHceTarget.kt      # 目标卡数据模型（含 syntheticAid、persistent 与 TTL）
-│   │       └── NfcTargetStateManager.kt# 双槽位状态机与选卡变更事件通知
-│   └── tsm/
-│       ├── bridge/
-│       │   └── TsmActivationNotifier.kt# ACTION_SET_ACTIVE_HCE 广播（含 syntheticAid）与 EventBus
-│       ├── hook/
-│       │   └── TsmCardManagerHook.kt   # CardInfoManager 只读注入、真实 AID 与写/云端拦截
-│       ├── render/
-│       │   └── TsmSlideViewRenderer.kt # 封面缓存、SlideView 渲染与设置页缩略图标生成
-│       └── store/
-│           ├── OrphanCardReconciler.kt # 孤儿配置对账接口
-│           ├── TsmCardStore.kt         # 远程配置监听、标准/增强卡缓存与 AID 反查
-│           ├── TsmEnhancedCardRepository.kt # 扩展卡双层快照与异步唤醒刷新
-│           └── TsmSyntheticCardFactory.kt   # MifareCardInfo (CPU 门禁卡) 安全工厂
-├── hyperos3/
-│   ├── nfc/NfcServiceHook.kt           # OS3 getSeRouting / setSeRouting 定位
-│   └── tsm/                            # OS3 TsmClientHook / TsmDaemonHook / TsmQuickSwipeHook / TsmOrphanCardCleaner
-└── hyperos4/
-    ├── nfc/NfcServiceHook.kt           # OS4 MiNfcAdapterService 定位
-    └── tsm/                            # OS4 TsmClientHook / TsmDaemonHook / TsmQuickSwipeHook / TsmOrphanCardCleaner
+│   │   ├── NfcFeatureController.kt     # NFC 进程功能总控（广播、延迟路由、Kit 接入）
+│   │   ├── forward/HceApduForwarder.kt # 跨用户 bind 目标 HostApduService 并转发 APDU
+│   │   ├── state/
+│   │   │   ├── ActiveHceTarget.kt      # 目标卡模型（含 syntheticAid、persistent、TTL）
+│   │   │   └── NfcTargetStateManager.kt# 双槽位状态机与钱包切换挂起
+│   │   └── wake/EnhanceHceWakeHelper.kt# ACTION_WAKE_ENHANCE_HCE 按需唤醒扩展 HCE 服务
+│   ├── wallet/
+│   │   ├── WalletFeatureController.kt  # 钱包进程功能总控
+│   │   ├── bridge/ActivationBroadcaster.kt # ACTION_SET_ACTIVE_HCE 广播与增强卡通知
+│   │   ├── media/CardCoverLoader.kt    # 原始封面解码、三级缓存与渐变兜底（仅返回 Bitmap）
+│   │   └── store/
+│   │       ├── OrphanCardPolicy.kt     # 孤儿卡判定策略与 500ms 防抖单线程调度
+│   │       ├── WalletCardStore.kt      # 远程配置监听、标准/增强卡缓存与 AID 反查
+│   │       └── WalletEnhancedCardRepository.kt # 扩展卡双层快照与异步唤醒刷新
+│   └── kit/
+│       ├── nfc/
+│       │   ├── KitConfigStore.kt       # 远程配置监听、静态作用域交集与 UID 校验
+│       │   ├── KitHostBinderImpl.kt    # 每会话 IMiPayHCEKitHost 实现与特权 Intent 校验
+│       │   ├── KitModuleConnection.kt  # 模块绑定、退避重连与单线程事件派发
+│       │   ├── KitRuntimeHub.kt        # NFC 侧 MiPayHCEKit 总调度
+│       │   └── KitWalletBridgeServer.kt# 按 adapter.walletPackages 校验 UID 的内部桥服务端
+│       └── wallet/
+│           ├── WalletKitBridgeClient.kt# 钱包侧桥注册（PendingIntent 身份）与重连
+│           └── WalletKitOverlayStore.kt# 钱包侧易失内存余额覆盖表
+└── adapter/                            # 注入层（按手机系统实现）
+    ├── SystemAdapterRegistry.kt        # 注册表与优先级匹配，驱动动态作用域包名过滤
+    ├── aosp/
+    │   ├── AospAidRoutingInjector.kt   # 标准 AidRoutingManager.configureRouting Hook
+    │   ├── AospHostEmulationInjector.kt# 标准 HostEmulationManager Hook
+    │   └── AospNfcRoutingConstants.kt  # 路由与电源状态常量
+    └── hyperos/                        # 统一的 HyperOS 3 / 4 适配器
+        ├── HyperOsSystemAdapter.kt     # 小米系识别、版本判定与端口工厂
+        ├── HyperOsSymbols.kt           # HyperOS 3 / 4 混淆符号表
+        ├── nfc/
+        │   ├── HyperOsNfcInjector.kt   # NfcInjectionPort 编排与防抖 RF_ON
+        │   ├── HyperOsNfcServiceHooks.kt # NfcService Hook 与 MiNfcAdapterService 定位
+        │   └── HyperOsNfcRoutingExecutor.kt # 单线程路由重刷、discovery 暂停与 NCI 参数写入
+        └── wallet/
+            ├── HyperOsWalletInjector.kt     # WalletInjectionPort 编排与 EventBus 通知
+            ├── HyperOsCardManagerHook.kt    # CardInfoManager 只读注入、真实 AID 与写/云端拦截
+            ├── HyperOsDaemonHook.kt         # InternalDaemonService / NfcEventMonitorService Hook
+            ├── HyperOsQuickSwipeHook.kt     # 选卡页、设置页图标、通知图标与指纹门控 Hook
+            ├── HyperOsSlideViewRenderer.kt  # SlideView 渲染与圆角缩略图/通知 Icon 生成
+            ├── HyperOsSyntheticCardFactory.kt # MifareCardInfo (CPU 门禁卡) 安全工厂
+            ├── HyperOsOrphanCleaner.kt      # 围栏 / 定时 / r2|w2 / ActivateRecord 清理
+            └── kit/
+                ├── HyperOsKitUiHook.kt            # 生命周期、Context 捕获与 UploadHciEventWorker 拦截
+                ├── HyperOsKitBalanceController.kt # 余额栏渲染、模糊动画与充值按钮点击
+                ├── HyperOsKitTransactionController.kt # 前台结果、灵动岛/DoubleClick 兜底与 HciEventInfo 合成
+                └── HyperOsKitReflectHelper.kt     # 反射、资源与金额格式化辅助
 ```

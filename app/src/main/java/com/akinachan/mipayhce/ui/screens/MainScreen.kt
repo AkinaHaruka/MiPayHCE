@@ -68,6 +68,12 @@ fun MainScreen(viewModel: MainViewModel) {
         viewModel.clearSnackbar()
     }
 
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 3) {
+            viewModel.refreshXposedScope()
+        }
+    }
+
     val filteredServices = remember(services, searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
@@ -227,7 +233,9 @@ fun MainScreen(viewModel: MainViewModel) {
                 cards = cards,
                 enhancedServices = enhancedServices,
                 forcedFpServices = forcedFpServices,
-                onToggleForcedFpService = viewModel::toggleForcedFpService
+                onToggleForcedFpService = viewModel::toggleForcedFpService,
+                onRequestRequiredScope = viewModel::requestRequiredScope,
+                onRefreshScopeStatus = viewModel::refreshXposedScope
             )
         }
     }

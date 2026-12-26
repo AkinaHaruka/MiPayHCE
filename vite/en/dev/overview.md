@@ -48,4 +48,5 @@ MiPayHCE offers two developer interfaces for different jobs. One APK can impleme
 - [MiPayHCEKit (v1)](/en/dev/mipayhce-kit): bidirectional AIDL SDK, scope modes, 9 async events, privileged launch, and native balance / transaction result APIs.
 - [Technical notes and building](/en/dev/technical-notes): hardware safety, routing and forwarding internals, protocol version config, and building from source.
 - [Hook reference](/en/dev/hook-reference): `com.miui.tsmclient` and `com.android.nfc` hook tables, NCI parameters, dual-slot state machine, and `xposed/` layout.
+- [System Adapter Guide](/en/dev/adapter-guide): core/adapter port contracts, steps for adding a new ROM, and dynamic scope handling.
 - [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator): sample project implementing the extended protocol.

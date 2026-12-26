@@ -107,7 +107,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarMessage.value = null
     }
 
+    fun refreshXposedScope() {
+        viewModelScope.launch(Dispatchers.IO) {
+            XposedServiceBridge.refreshScopeStatus(appContext, clearInProgress = true)
+        }
+    }
+
+    fun requestRequiredScope() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val status = XposedServiceBridge.refreshScopeStatus(appContext)
+            if (!status.connected) {
+                _snackbarMessage.value = appContext.getString(R.string.msg_scope_request_not_connected)
+                return@launch
+            }
+            if (status.requiredScopePackages.isEmpty()) {
+                _snackbarMessage.value = appContext.getString(R.string.msg_scope_no_adapter)
+                return@launch
+            }
+            if (status.missingScopePackages.isEmpty()) {
+                _snackbarMessage.value = appContext.getString(R.string.msg_scope_already_granted)
+                return@launch
+            }
+            XposedServiceBridge.requestRequiredScope(appContext) { approved, message ->
+                if (approved) {
+                    val updated = XposedServiceBridge.status.value
+                    _snackbarMessage.value = if (updated.missingScopePackages.isEmpty()) {
+                        appContext.getString(R.string.msg_scope_request_approved)
+                    } else {
+                        appContext.getString(R.string.msg_scope_request_partial, updated.missingScopePackages.size)
+                    }
+                } else {
+                    _snackbarMessage.value = if (message.isNullOrBlank()) {
+                        appContext.getString(R.string.msg_scope_request_failed)
+                    } else {
+                        appContext.getString(R.string.msg_scope_request_failed_reason, message)
+                    }
+                }
+            }
+        }
+    }
+
     fun scanServices() {
+        refreshXposedScope()
         kitModuleController.scanModules()
         if (_isScanning.value) return
         viewModelScope.launch {
