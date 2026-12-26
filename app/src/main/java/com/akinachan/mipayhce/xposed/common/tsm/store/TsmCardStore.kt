@@ -6,8 +6,6 @@ import android.content.SharedPreferences
 import android.util.Log
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
-import com.akinachan.mipayhce.enhance.EnhanceProtocol
-import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
 import com.akinachan.mipayhce.enhance.ResolvedEnhancedCard
 import com.akinachan.mipayhce.xposed.MiPayHceModule
@@ -23,23 +21,19 @@ internal class TsmCardStore(
     private var cachedCards: List<InjectedHceCard> = emptyList()
 
     @Volatile
-    private var cachedEnhancedServices: List<EnhancedHceServiceConfig> = emptyList()
-
-    @Volatile
-    private var cachedEnhancedCards: List<ResolvedEnhancedCard> = emptyList()
-
-    private val confirmedEnhancedServices: MutableSet<String> = HashSet()
-
-    @Volatile
     private var requireFpWhenLocked: Boolean = true
 
     @Volatile
     private var forcedFpServices: Set<String> = emptySet()
 
-    @Volatile
-    private var lastEnhancedRefreshMs: Long = 0L
-
     private var remotePrefs: SharedPreferences? = null
+
+    private val enhancedRepo = TsmEnhancedCardRepository(
+        module = module,
+        remotePrefsProvider = { remotePrefs },
+        onCoverCacheInvalidated = onCoverCacheInvalidated,
+        onCardsChanged = onCardsChanged
+    )
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -50,10 +44,14 @@ internal class TsmCardStore(
             }
 
             SharedConstants.KEY_ENHANCED_SERVICES_JSON -> {
-                reloadEnhancedServices()
+                enhancedRepo.onServicesConfigChanged()
                 onCoverCacheInvalidated()
-                lastEnhancedRefreshMs = 0L
                 onCardsChanged()
+            }
+
+            SharedConstants.KEY_ENHANCED_CARDS_CACHE_JSON -> {
+                enhancedRepo.onRemoteCacheSeedChanged()
+                onCoverCacheInvalidated()
             }
 
             SharedConstants.KEY_REQUIRE_FP_WHEN_LOCKED,
@@ -85,19 +83,7 @@ internal class TsmCardStore(
         }
     }
 
-    fun reloadEnhancedServices() {
-        try {
-            val json = remotePrefs?.getString(SharedConstants.KEY_ENHANCED_SERVICES_JSON, null)
-            cachedEnhancedServices = EnhancedHceServiceConfig.listFromJson(json)
-            val enabledKeys = getEnabledEnhancedServices().map { it.serviceKey }.toSet()
-            cachedEnhancedCards = cachedEnhancedCards.filter { it.service.serviceKey in enabledKeys }
-            synchronized(confirmedEnhancedServices) {
-                confirmedEnhancedServices.retainAll(enabledKeys)
-            }
-        } catch (t: Throwable) {
-            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to reload enhanced services", t)
-        }
-    }
+    fun reloadEnhancedServices() = enhancedRepo.reloadServices()
 
     private fun reloadSettings() {
         try {
@@ -114,79 +100,16 @@ internal class TsmCardStore(
 
     fun getEnabledCards(): List<InjectedHceCard> = cachedCards.filter { it.enabled }
 
-    fun getAllEnhancedServices(): List<EnhancedHceServiceConfig> = cachedEnhancedServices
+    fun getAllEnhancedServices(): List<EnhancedHceServiceConfig> = enhancedRepo.getAllServices()
 
-    fun getEnabledEnhancedServices(): List<EnhancedHceServiceConfig> =
-        cachedEnhancedServices.filter { it.enabled }
+    fun getEnabledEnhancedServices(): List<EnhancedHceServiceConfig> = enhancedRepo.getEnabledServices()
 
-    fun getCachedEnhancedCards(): List<ResolvedEnhancedCard> = cachedEnhancedCards
+    fun getCachedEnhancedCards(): List<ResolvedEnhancedCard> = enhancedRepo.getCachedCards()
 
-    fun getConfirmedEnhancedServiceKeys(): Set<String> = synchronized(confirmedEnhancedServices) {
-        HashSet(confirmedEnhancedServices)
-    }
+    fun getConfirmedEnhancedServiceKeys(): Set<String> = enhancedRepo.getConfirmedServiceKeys()
 
-    fun refreshEnhancedCards(context: Context?, force: Boolean = false) {
-        if (context == null) return
-        val enabledServices = getEnabledEnhancedServices()
-        if (enabledServices.isEmpty()) {
-            cachedEnhancedCards = emptyList()
-            synchronized(confirmedEnhancedServices) {
-                confirmedEnhancedServices.clear()
-            }
-            lastEnhancedRefreshMs = 0L
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (!force && now - lastEnhancedRefreshMs < ENHANCED_REFRESH_DEBOUNCE_MS) {
-            return
-        }
-        lastEnhancedRefreshMs = now
-
-        val previousByService = cachedEnhancedCards.groupBy { it.service.serviceKey }
-        val resolved = ArrayList<ResolvedEnhancedCard>()
-        for (svc in enabledServices) {
-            val version = EnhanceServiceClient.queryProtocolVersion(
-                context = context,
-                authority = svc.enhanceAuthority,
-                serviceName = svc.serviceClassName
-            )
-            if (!EnhanceProtocol.isVersionCompatible(version)) {
-                module.log(
-                    Log.WARN,
-                    MiPayHceModule.TAG,
-                    "Enhanced service ${svc.serviceKey} unsupported or unavailable (version=$version)"
-                )
-                previousByService[svc.serviceKey]?.let { resolved.addAll(it) }
-                continue
-            }
-            val cards = EnhanceServiceClient.queryCards(
-                context = context,
-                authority = svc.enhanceAuthority,
-                serviceName = svc.serviceClassName
-            )
-            if (cards != null) {
-                synchronized(confirmedEnhancedServices) {
-                    confirmedEnhancedServices.add(svc.serviceKey)
-                }
-                for (card in cards) {
-                    resolved.add(ResolvedEnhancedCard(svc, card))
-                }
-            } else {
-                module.log(
-                    Log.WARN,
-                    MiPayHceModule.TAG,
-                    "Enhanced service ${svc.serviceKey} get_cards returned null; keeping previous cache"
-                )
-                previousByService[svc.serviceKey]?.let { resolved.addAll(it) }
-            }
-        }
-        val prevAids = cachedEnhancedCards.map { it.syntheticAid }.toSet()
-        cachedEnhancedCards = resolved
-        val nextAids = resolved.map { it.syntheticAid }.toSet()
-        if (nextAids != prevAids) {
-            onCardsChanged()
-        }
-    }
+    fun refreshEnhancedCards(context: Context?, force: Boolean = false) =
+        enhancedRepo.refresh(context, force)
 
     fun findCardByAid(aid: String?): InjectedHceCard? {
         if (aid == null ||
@@ -199,10 +122,7 @@ internal class TsmCardStore(
         return cachedCards.firstOrNull { it.id == id }
     }
 
-    fun findEnhancedCardByAid(aid: String?): ResolvedEnhancedCard? {
-        if (aid == null || !aid.startsWith(SharedConstants.ENHANCED_AID_PREFIX)) return null
-        return cachedEnhancedCards.firstOrNull { it.syntheticAid == aid }
-    }
+    fun findEnhancedCardByAid(aid: String?): ResolvedEnhancedCard? = enhancedRepo.findCardByAid(aid)
 
     fun getRealAidsForSyntheticAid(aid: String?): List<String> {
         if (!SharedConstants.isSyntheticAid(aid)) return emptyList()
@@ -221,9 +141,5 @@ internal class TsmCardStore(
     fun shouldRequireFingerprintForEnhanced(card: ResolvedEnhancedCard): Boolean {
         if (card.service.serviceKey in forcedFpServices) return true
         return card.card.requiresBiometric
-    }
-
-    companion object {
-        private const val ENHANCED_REFRESH_DEBOUNCE_MS = 1_500L
     }
 }

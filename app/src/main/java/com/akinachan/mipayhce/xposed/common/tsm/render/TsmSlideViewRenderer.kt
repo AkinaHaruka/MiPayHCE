@@ -28,6 +28,9 @@ import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.common.tsm.store.TsmCardStore
 import io.github.libxposed.api.XposedModule
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 internal class TsmSlideViewRenderer(private val module: XposedModule) {
 
@@ -135,19 +138,9 @@ internal class TsmSlideViewRenderer(private val module: XposedModule) {
 
         val fileName = card.coverFileName
         if (!fileName.isNullOrBlank()) {
-            try {
-                val pfd: ParcelFileDescriptor = module.openRemoteFile(fileName)
-                val decoded = pfd.use { descriptor ->
-                    ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    }
-                }
-                if (decoded != null) {
-                    coverCache.put(cacheKey, decoded)
-                    return decoded
-                }
-            } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "Could not load remote cover $fileName", t)
+            decodeRemoteCover(fileName)?.let { decoded ->
+                coverCache.put(cacheKey, decoded)
+                return decoded
             }
         }
 
@@ -160,18 +153,54 @@ internal class TsmSlideViewRenderer(private val module: XposedModule) {
         val cacheKey = "enh_${resolved.syntheticAid}_${resolved.card.coverUri}_${resolved.effectiveAccentColor}"
         coverCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
+        val serviceKey = resolved.service.serviceKey
+        val cardId = resolved.card.cardId
         val coverUri = resolved.card.coverUri
+
         if (!coverUri.isNullOrBlank()) {
+            // Tier 1: live read from target ContentProvider
             val decoded = EnhanceServiceClient.decodeCoverFromUri(context, coverUri)
             if (decoded != null) {
                 coverCache.put(cacheKey, decoded)
+                persistEnhancedCoverAsync(context, serviceKey, cardId, decoded)
                 return decoded
             }
+
+            // Tier 2: TSM local disk cache from previous live/background fetch
+            loadEnhancedCoverFromDisk(context, serviceKey, cardId)?.let { diskBmp ->
+                coverCache.put(cacheKey, diskBmp)
+                return diskBmp
+            }
+
+            // Tier 3: remote cover synced by MiPayHCE main app via XposedService
+            val remoteFileName = SharedConstants.enhancedCoverFileName(serviceKey, cardId)
+            decodeRemoteCover(remoteFileName)?.let { remoteBmp ->
+                coverCache.put(cacheKey, remoteBmp)
+                return remoteBmp
+            }
+
+            // Avoid pinning gradient fallback in coverCache when coverUri was requested so
+            // subsequent draws pick up real covers as soon as background wake finishes.
+            return createGradientCover(resolved.effectiveAccentColor)
         }
 
         val fallback = createGradientCover(resolved.effectiveAccentColor)
         coverCache.put(cacheKey, fallback)
         return fallback
+    }
+
+    private fun decodeRemoteCover(fileName: String): Bitmap? {
+        return try {
+            val pfd: ParcelFileDescriptor = module.openRemoteFile(fileName)
+            pfd.use { descriptor ->
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            }
+        } catch (t: Throwable) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "Could not load remote cover $fileName", t)
+            null
+        }
     }
 
     private fun createGradientCover(accentColor: Int): Bitmap {
@@ -186,5 +215,53 @@ internal class TsmSlideViewRenderer(private val module: XposedModule) {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         return bitmap
+    }
+
+    companion object {
+        private const val DISK_CACHE_DIR = "mipay_hce_enh_covers"
+
+        private val diskWriteExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "MiPayHCE-CoverCache").apply { isDaemon = true }
+        }
+
+        private fun coverCacheFile(context: Context, serviceKey: String, cardId: String): File {
+            val appCtx = context.applicationContext ?: context
+            val dir = File(appCtx.cacheDir, DISK_CACHE_DIR)
+            if (!dir.exists()) dir.mkdirs()
+            return File(dir, SharedConstants.enhancedCoverFileName(serviceKey, cardId))
+        }
+
+        fun persistEnhancedCoverSync(context: Context, serviceKey: String, cardId: String, bitmap: Bitmap) {
+            if (bitmap.isRecycled) return
+            try {
+                val file = coverCacheFile(context, serviceKey, cardId)
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                FileOutputStream(tmp).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    tmp.delete()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun persistEnhancedCoverAsync(context: Context, serviceKey: String, cardId: String, bitmap: Bitmap) {
+            val appCtx = context.applicationContext ?: context
+            diskWriteExecutor.execute {
+                persistEnhancedCoverSync(appCtx, serviceKey, cardId, bitmap)
+            }
+        }
+
+        fun loadEnhancedCoverFromDisk(context: Context, serviceKey: String, cardId: String): Bitmap? {
+            return try {
+                val file = coverCacheFile(context, serviceKey, cardId)
+                if (!file.isFile || file.length() <= 0L) return null
+                BitmapFactory.decodeFile(file.absolutePath)
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 }

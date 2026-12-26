@@ -16,10 +16,12 @@ import android.os.Messenger
 import android.os.Process
 import android.os.UserHandle
 import android.util.Log
+import com.akinachan.mipayhce.enhance.EnhanceServiceClient
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.common.nfc.state.ActiveHceTarget
 import io.github.libxposed.api.XposedModule
 import java.util.ArrayDeque
+import java.util.concurrent.Executors
 
 class HceApduForwarder(
     private val module: XposedModule,
@@ -30,6 +32,7 @@ class HceApduForwarder(
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingQueue = ArrayDeque<ByteArray>()
+    private var boundMessenger: Messenger? = null
     private var serviceMessenger: Messenger? = null
     private var isBound = false
     private var isBinding = false
@@ -54,8 +57,52 @@ class HceApduForwarder(
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val messenger = service?.let { Messenger(it) }
+            val authority = target.enhanceAuthority
+            if (messenger != null && !authority.isNullOrBlank()) {
+                synchronized(lock) {
+                    boundMessenger = messenger
+                    serviceMessenger = null
+                    isBinding = false
+                    isBound = true
+                }
+                // Target process is now bound & alive via system NFC; ensure on_card_selected
+                // is delivered before forwarding any queued APDU to HostApduService.
+                selectionExecutor.execute {
+                    val delivered = EnhanceServiceClient.notifyCardSelectedSync(
+                        context = context,
+                        authority = authority,
+                        serviceName = target.serviceName,
+                        cardId = target.cardId
+                    )
+                    if (!delivered) {
+                        module.log(
+                            Log.WARN,
+                            MiPayHceModule.TAG,
+                            "Post-bind on_card_selected failed for $authority (${target.cardId})"
+                        )
+                    }
+                    val queued: List<ByteArray> = synchronized(lock) {
+                        if (!isBound || boundMessenger !== messenger) {
+                            return@execute
+                        }
+                        serviceMessenger = messenger
+                        ArrayList(pendingQueue).also { pendingQueue.clear() }
+                    }
+                    module.log(
+                        Log.INFO,
+                        MiPayHceModule.TAG,
+                        "Bound to Enhanced HCE service $name (on_card_selected=$delivered, flushing ${queued.size} APDU(s))"
+                    )
+                    for (apdu in queued) {
+                        sendCommand(messenger, apdu)
+                    }
+                }
+                return
+            }
+
             val queued: List<ByteArray>
             synchronized(lock) {
+                boundMessenger = messenger
                 serviceMessenger = messenger
                 isBinding = false
                 isBound = messenger != null
@@ -72,6 +119,7 @@ class HceApduForwarder(
 
         override fun onServiceDisconnected(name: ComponentName?) {
             synchronized(lock) {
+                boundMessenger = null
                 serviceMessenger = null
                 isBound = false
                 isBinding = false
@@ -83,7 +131,8 @@ class HceApduForwarder(
     fun matches(other: ActiveHceTarget): Boolean {
         return target.packageName == other.packageName &&
             target.serviceName == other.serviceName &&
-            target.cardId == other.cardId
+            target.cardId == other.cardId &&
+            target.enhanceAuthority == other.enhanceAuthority
     }
 
     fun prepareBind() {
@@ -99,7 +148,7 @@ class HceApduForwarder(
             val current = serviceMessenger
             if (current == null) {
                 pendingQueue.addLast(apdu.copyOf())
-                if (!isBinding) {
+                if (!isBinding && !isBound) {
                     isBinding = true
                     mainHandler.post { bindInternal() }
                 }
@@ -114,7 +163,7 @@ class HceApduForwarder(
         val messenger: Messenger?
         synchronized(lock) {
             pendingQueue.clear()
-            messenger = serviceMessenger
+            messenger = serviceMessenger ?: boundMessenger
         }
         if (messenger != null) {
             try {
@@ -131,6 +180,7 @@ class HceApduForwarder(
         synchronized(lock) {
             pendingQueue.clear()
             shouldUnbind = isBound || isBinding
+            boundMessenger = null
             serviceMessenger = null
             isBound = false
             isBinding = false
@@ -212,6 +262,10 @@ class HceApduForwarder(
                 isDaemon = true
                 start()
             }.looper
+        }
+
+        private val selectionExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "MiPayHCE-SelectSync").apply { isDaemon = true }
         }
     }
 }

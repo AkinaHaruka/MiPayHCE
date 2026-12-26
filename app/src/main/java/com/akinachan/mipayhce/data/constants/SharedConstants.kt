@@ -1,12 +1,16 @@
 package com.akinachan.mipayhce.data.constants
 
+import java.security.MessageDigest
+
 object SharedConstants {
     const val PREFS_GROUP = "mipay_hce_config"
     const val KEY_CARDS_JSON = "injected_cards_json"
     const val KEY_ENHANCED_SERVICES_JSON = "enhanced_hce_services_json"
+    const val KEY_ENHANCED_CARDS_CACHE_JSON = "enhanced_hce_cards_cache_json"
     const val KEY_REQUIRE_FP_WHEN_LOCKED = "require_fp_for_unlock_hce"
     const val KEY_FORCED_FP_SERVICES = "forced_fp_hce_services"
     const val LOCAL_COVERS_DIR = "covers"
+    const val ENHANCED_COVER_PREFIX = "enh_cover_"
 
     const val AID_PREFIX = "MIPAY_HCE:"
     const val ENHANCED_AID_PREFIX = "MIPAY_HCE:ENH:"
@@ -15,6 +19,7 @@ object SharedConstants {
     const val COVER_HEIGHT = 638
 
     const val ACTION_SET_ACTIVE_HCE = "com.akinachan.mipayhce.ACTION_SET_ACTIVE_HCE"
+    const val ACTION_WAKE_ENHANCE_HCE = "com.akinachan.mipayhce.ACTION_WAKE_ENHANCE_HCE"
     const val EXTRA_ACTIVE = "active"
     const val EXTRA_PACKAGE_NAME = "package_name"
     const val EXTRA_SERVICE_NAME = "service_name"
@@ -23,6 +28,8 @@ object SharedConstants {
     const val EXTRA_AIDS = "aids"
     const val EXTRA_CUSTOM_UID = "custom_uid"
     const val EXTRA_CUSTOM_ATS = "custom_ats"
+    const val EXTRA_ENHANCE_AUTHORITY = "enhance_authority"
+    const val EXTRA_RESULT_RECEIVER = "result_receiver"
     const val EXTRA_PERSISTENT = "persistent"
 
     const val PKG_TSM_CLIENT = "com.miui.tsmclient"
@@ -33,6 +40,18 @@ object SharedConstants {
 
     fun isSyntheticAid(aid: String?): Boolean =
         aid != null && aid.startsWith(AID_PREFIX)
+
+    fun enhancedCoverFileName(serviceKey: String, cardId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$serviceKey::$cardId".toByteArray(Charsets.UTF_8))
+        val hex = buildString(16) {
+            for (i in 0 until 8) {
+                append(((digest[i].toInt() ushr 4) and 0x0F).toString(16))
+                append((digest[i].toInt() and 0x0F).toString(16))
+            }
+        }
+        return "${ENHANCED_COVER_PREFIX}${hex}.jpg"
+    }
 
     val PRESET_ACCENT_COLORS = listOf(
         0xFF1A73E8.toInt(), // Material Blue

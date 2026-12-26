@@ -147,6 +147,7 @@ internal class TsmActivationNotifier(private val module: XposedModule) {
             putExtra(SharedConstants.EXTRA_SERVICE_NAME, resolved.service.serviceClassName)
             putExtra(SharedConstants.EXTRA_CARD_ID, resolved.card.cardId)
             putExtra(SharedConstants.EXTRA_CARD_NAME, resolved.card.displayName)
+            putExtra(SharedConstants.EXTRA_ENHANCE_AUTHORITY, resolved.service.enhanceAuthority)
             putStringArrayListExtra(SharedConstants.EXTRA_AIDS, ArrayList(resolved.service.aids))
             resolved.card.normalizedUidHex?.let { uidHex ->
                 putExtra(SharedConstants.EXTRA_CUSTOM_UID, uidHex)
