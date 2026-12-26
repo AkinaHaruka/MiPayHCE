@@ -31,19 +31,19 @@ MiPayHCEKit/
 ```kotlin
 // build.gradle.kts (Kotlin DSL)
 dependencies {
-    implementation("com.akinachan:mipayhcekit:<version>")
+    implementation("com.akinachan:mipayhcekit:1.0.0")
 }
 ```
 
 ```groovy
 // build.gradle (Groovy)
 dependencies {
-    implementation 'com.akinachan:mipayhcekit:<version>'
+    implementation 'com.akinachan:mipayhcekit:1.0.0'
 }
 ```
 
 - 要求应用模块 `minSdk >= 29`。
-- `<version>` 对应仓库中以 `kit-v` 开头的发布标签（例如 `kit-v1.0.0` 对应 `1.0.0`）。
+- 当前最新版本为 `1.0.0`，版本号对应仓库中以 `kit-v` 开头的发布标签（例如 `kit-v1.0.0`）。
 
 ### 本地模块或 AAR 接入
 

@@ -31,19 +31,19 @@ Make sure `mavenCentral()` is enabled in your project (typically under `dependen
 ```kotlin
 // build.gradle.kts (Kotlin DSL)
 dependencies {
-    implementation("com.akinachan:mipayhcekit:<version>")
+    implementation("com.akinachan:mipayhcekit:1.0.0")
 }
 ```
 
 ```groovy
 // build.gradle (Groovy)
 dependencies {
-    implementation 'com.akinachan:mipayhcekit:<version>'
+    implementation 'com.akinachan:mipayhcekit:1.0.0'
 }
 ```
 
 - Requires `minSdk >= 29` in your app module.
-- `<version>` matches the repository's `kit-v*` release tags (for example, `kit-v1.0.0` publishes `1.0.0`).
+- The current version is `1.0.0`; versions match the repository's `kit-v*` release tags (for example, `kit-v1.0.0`).
 
 ### Local module or AAR
 
