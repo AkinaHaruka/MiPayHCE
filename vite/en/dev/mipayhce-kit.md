@@ -20,6 +20,7 @@ MiPayHCEKit/
     └── java/com/akinachan/mipayhce/kit/
         ├── MiPayHCEKitConstants.kt         # Action, meta-data keys, API version, result codes
         ├── MiPayHCEKitCardId.kt            # Parser/builder for syntheticAid card IDs
+        ├── MiPayHCEKitCardInfo.kt          # Card info model returned by getScopedCards()
         ├── MiPayHCEKitHost.kt              # Kotlin wrapper around IMiPayHCEKitHost
         └── MiPayHCEKitService.kt           # Abstract Service base class for developers
 ```
@@ -31,19 +32,19 @@ Make sure `mavenCentral()` is enabled in your project (typically under `dependen
 ```kotlin
 // build.gradle.kts (Kotlin DSL)
 dependencies {
-    implementation("com.akinachan:mipayhcekit:1.0.0")
+    implementation("com.akinachan:mipayhcekit:1.1.0")
 }
 ```
 
 ```groovy
 // build.gradle (Groovy)
 dependencies {
-    implementation 'com.akinachan:mipayhcekit:1.0.0'
+    implementation 'com.akinachan:mipayhcekit:1.1.0'
 }
 ```
 
 - Requires `minSdk >= 29` in your app module.
-- The current version is `1.0.0`; versions match the repository's `kit-v*` release tags (for example, `kit-v1.0.0`).
+- The current version is `1.1.0`; versions match the repository's `kit-v*` release tags (for example, `kit-v1.1.0`).
 
 ### Local module or AAR
 
@@ -168,6 +169,27 @@ After validation, `com.android.nfc` calls `Binder.clearCallingIdentity()` and la
 - `clearCardBalance(cardId: String): Int`
 
 `balanceFen` is in fen/cents and bypasses Xiaomi's native `-100` to `1000` yuan clamp. Overlays are stored strictly in volatile memory inside `com.android.nfc` and pushed to `com.miui.tsmclient` for flicker-free in-place updates. If `com.miui.tsmclient` is not running yet, the call still returns `RESULT_OK` and syncs automatically when TSM connects.
+
+### Query scoped cards
+
+- `getScopedCards(): List<MiPayHCEKitCardInfo>`
+
+Returns **only** the standard and extended HCE cards added to MiPayHCE that fall within the module's currently active scope (cards outside the scope are never returned; unbound, invalidated, or unauthorized calls return an empty list). Useful for pushing initial balances in `onModuleLoaded()` or letting users pick a card inside your module's settings UI.
+
+`MiPayHCEKitCardInfo` fields:
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `cardId` | `String` | Globally unique card ID (MiPayHCE's `syntheticAid`) |
+| `cardName` | `String` | Display name on the card |
+| `packageName` | `String` | Package name of the HCE service |
+| `serviceClassName` | `String` | Class name of the `HostApduService` |
+| `serviceKey` | `String` | Computed property: `$packageName/$serviceClassName` |
+| `isExtended` | `Boolean` | Whether the card comes from an Extended HCE service |
+| `rawCardId` | `String` | Internal card ID for standard cards, or the provider's `card_id` for extended cards |
+| `enabled` | `Boolean` | Whether the card or its extended service is currently enabled |
+
+> Extended card entries are read from the `RemotePreferences` cache first; if empty and the service is enabled, the host attempts a single short (`400 ms`) non-waking live query.
 
 ### Result codes (`MiPayHCEKitConstants`)
 

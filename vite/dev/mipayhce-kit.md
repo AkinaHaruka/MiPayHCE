@@ -20,6 +20,7 @@ MiPayHCEKit/
     └── java/com/akinachan/mipayhce/kit/
         ├── MiPayHCEKitConstants.kt         # Action、meta-data 键、API 版本与返回码
         ├── MiPayHCEKitCardId.kt            # 复用 syntheticAid 的卡片 ID 解析与构建
+        ├── MiPayHCEKitCardInfo.kt          # getScopedCards() 返回的卡片信息模型
         ├── MiPayHCEKitHost.kt              # IMiPayHCEKitHost 的 Kotlin 封装
         └── MiPayHCEKitService.kt           # 供第三方派生的抽象 Service 基类
 ```
@@ -31,19 +32,19 @@ MiPayHCEKit/
 ```kotlin
 // build.gradle.kts (Kotlin DSL)
 dependencies {
-    implementation("com.akinachan:mipayhcekit:1.0.0")
+    implementation("com.akinachan:mipayhcekit:1.1.0")
 }
 ```
 
 ```groovy
 // build.gradle (Groovy)
 dependencies {
-    implementation 'com.akinachan:mipayhcekit:1.0.0'
+    implementation 'com.akinachan:mipayhcekit:1.1.0'
 }
 ```
 
 - 要求应用模块 `minSdk >= 29`。
-- 当前最新版本为 `1.0.0`，版本号对应仓库中以 `kit-v` 开头的发布标签（例如 `kit-v1.0.0`）。
+- 当前最新版本为 `1.1.0`，版本号对应仓库中以 `kit-v` 开头的发布标签（例如 `kit-v1.1.0`）。
 
 ### 本地模块或 AAR 接入
 
@@ -168,6 +169,27 @@ dependencies {
 - `clearCardBalance(cardId: String): Int`
 
 余额 `balanceFen` 同样以分为单位，不受小米原生 `-100` 至 `1000` 元区间限制。调用后会把覆盖项保存在 `com.android.nfc` 的易失内存中，并同步给 `com.miui.tsmclient` 原地刷新当前卡片的余额栏与充值按钮显隐。`com.miui.tsmclient` 尚未启动时同样返回 `RESULT_OK`，等它连接后再一次性同步当前内存覆盖表。
+
+### 查询作用域内的卡片
+
+- `getScopedCards(): List<MiPayHCEKitCardInfo>`
+
+仅返回当前模块**已生效作用域内**已添加到 MiPayHCE 的标准卡与扩展卡（不在作用域内的卡片不会返回；未连接、会话失效或越权时返回空列表）。适合在 `onModuleLoaded()` 中预加载余额，或在模块设置页中让用户绑定具体卡片。
+
+`MiPayHCEKitCardInfo` 字段说明：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `cardId` | `String` | 全局唯一卡片 ID（复用 MiPayHCE 的 `syntheticAid`） |
+| `cardName` | `String` | 卡面展示名称 |
+| `packageName` | `String` | 对应 HCE 服务所属包名 |
+| `serviceClassName` | `String` | 对应 `HostApduService` 类名 |
+| `serviceKey` | `String` | 计算属性：`$packageName/$serviceClassName` |
+| `isExtended` | `Boolean` | 是否为扩展 HCE 协议卡片 |
+| `rawCardId` | `String` | 标准卡为内部卡片 ID；扩展卡为扩展服务声明的 `card_id` |
+| `enabled` | `Boolean` | 该卡片或所属扩展服务当前是否已启用 |
+
+> 扩展卡数据优先从 `RemotePreferences` 缓存读取；若缓存为空且服务已启用，宿主会尝试一次短超时（`400 ms`）、不唤醒应用的实时查询。
 
 ### 返回码（`MiPayHCEKitConstants`）
 
