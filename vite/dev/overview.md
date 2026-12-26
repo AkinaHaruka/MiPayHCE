@@ -48,4 +48,5 @@ MiPayHCE 提供两套面向开发者的接入方式，解决不同的问题，�
 - [MiPayHCEKit（v1）](/dev/mipayhce-kit)：双向 AIDL SDK、作用域模式、9 项异步事件、特权组件拉起与原生余额/交易结果接口。
 - [技术说明与构建](/dev/technical-notes)：硬件安全性、路由与 APDU 转发机制、版本范围配置及本地构建。
 - [Hook 参考](/dev/hook-reference)：`com.miui.tsmclient` 与 `com.android.nfc` Hook 清单、NCI 参数、双槽位状态机和 `xposed/` 目录结构。
+- [系统适配器接入指南](/dev/adapter-guide)：功能层与注入层接口契约、新 ROM 适配步骤及动态作用域说明。
 - [AkinaHaruka/HCE-Emulator](https://github.com/AkinaHaruka/HCE-Emulator)：接入扩展协议的样板项目。

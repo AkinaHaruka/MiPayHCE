@@ -15,7 +15,7 @@ For complete hook tables, NCI PMIDs, and the `xposed/` directory layout, see [Ho
 
 - Only ISO 14443-4 (ISO-DEP / APDU) HCE services work here. MIFARE Classic sector/UID emulation is outside Android HCE's capabilities.
 - MiPayHCE queries only enabled Extended services when MiPay opens (`1500 ms` debounce, `1500 ms` per-call timeout, keeping cached cards on transient errors).
-- Hooks are split by `HyperOsVersion` into `hyperos3` and `hyperos4` branches with shared code under `xposed/common/`. Obfuscated class and method names in other HyperOS or MIUI builds may vary.
+- Hooks are separated into a feature layer (`xposed/core/`) and an injection layer (`xposed/adapter/`). `SystemAdapterRegistry` picks the matching adapter at runtime and pairs with dynamic scope (`staticScope=false`). HyperOS 3 and HyperOS 4 share the unified `adapter/hyperos/` package, with obfuscation differences kept in `HyperOsSymbols`. Obfuscated names in other HyperOS or MIUI builds may vary; see the [System Adapter Guide](/en/dev/adapter-guide) when adding a new ROM.
 - For third-party enhancement modules, see [MiPayHCEKit (v1)](/en/dev/mipayhce-kit). Balance overlays live strictly in volatile memory and clear on module unload or process restart.
 
 ## Building from source

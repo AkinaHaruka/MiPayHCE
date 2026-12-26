@@ -15,7 +15,7 @@
 
 - 仅适用于 ISO 14443-4（ISO-DEP / APDU）协议的 HCE 服务；MIFARE Classic 扇区/UID 模拟不在 Android HCE 支持范围内。
 - 打开 MiPay 时只遍历已添加且启用的扩展服务，带 `1500 ms` 防抖与单次 `1500 ms` 超时保护；异常或超时时保留上一次缓存卡片。
-- Hook 适配按 `HyperOsVersion` 分为 `hyperos3` 和 `hyperos4` 两个分支，公共逻辑位于 `xposed/common/`。不同 HyperOS / MIUI 小版本的混淆类或方法名可能会有差异。
+- Hook 适配按功能层（`xposed/core/`）与注入层（`xposed/adapter/`）解耦，由 `SystemAdapterRegistry` 按当前设备选择适配器并配合动态作用域（`staticScope=false`）申请目标进程权限。HyperOS 3 和 HyperOS 4 共用统一的 `adapter/hyperos/` 实现，差异集中在 `HyperOsSymbols`。不同 HyperOS / MIUI 小版本的混淆类或方法名可能会有差异，适配新系统请见[系统适配器接入指南](/dev/adapter-guide)。
 - MiPayHCEKit 接入说明见 [MiPayHCEKit（v1）](/dev/mipayhce-kit)。余额覆盖仅保存在易失内存中，重启进程或卸载模块后清空。
 
 ## 本地构建

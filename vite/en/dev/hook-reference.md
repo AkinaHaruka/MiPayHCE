@@ -1,41 +1,47 @@
 # Hook reference
 
 Target processes: `com.miui.tsmclient` (Xiaomi Smart cards / TSM), `com.android.nfc` / `com.google.android.nfc`  
-Framework: libxposed API 102
+Framework: libxposed API 102 (dynamic scope `staticScope=false`)
 
-This document lists every hook installed by MiPayHCE. Each entry documents five elements: **Target class & method** (including obfuscated names and parameter signatures), **Original purpose**, **Hook behavior**, **Impact**, and **Purpose**.
+This document lists every hook installed by MiPayHCE's current HyperOS adapter. Each entry documents five elements: **Target class & method** (including obfuscated names and parameter signatures), **Original purpose**, **Hook behavior**, **Impact**, and **Purpose**. To add an adapter for another ROM, see the [System Adapter Guide](/en/dev/adapter-guide).
 
 ## Cross-process architecture
 
 ```text
-MiPayHCE App (RemotePreferences / cover files)
+MiPayHCE App (RemotePreferences / cover files / dynamic requestScope)
   │
-  ├── KEY_CARDS_JSON / KEY_ENHANCED_* ──► com.miui.tsmclient (HyperOS 3 / 4)
-  └── KEY_KIT_MODULES_JSON ─────────────► com.android.nfc (HyperOS 3 / 4)
+  ├── KEY_CARDS_JSON / KEY_ENHANCED_* ──► com.miui.tsmclient (HyperOsSystemAdapter)
+  └── KEY_KIT_MODULES_JSON ─────────────► com.android.nfc (HyperOsSystemAdapter)
 
-com.miui.tsmclient (HyperOsVersion -> hyperos3 / hyperos4)
-  ├── TsmCardStore + TsmEnhancedCardRepository + TsmSyntheticCardFactory
-  ├── TsmOrphanCardCleaner (set-diff reconciliation and orphan config GC)
-  ├── TsmCardManagerHook (CardInfoManager / CardInfo)
-  ├── TsmDaemonHook (InternalDaemonService / NfcEventMonitorService) ── persistent=true ──┐
-  ├── TsmQuickSwipeHook (SlideView / Preference / k7.n0|l7.l0 / DoubleClickActivity) ────┤
-  ├── TsmKitUiHook + TsmKitOverlayStore + TsmKitBridgeClient (balance / recharge / tx)   │
-  └── TsmActivationNotifier ◄────────────────────────────────────────────────────────────┘
-        │                                       ▲
-        │ ACTION_SET_ACTIVE_HCE                 │ Internal Binder bridge (ITsmKitBridge / INfcKitBridge)
-        │ (with EXTRA_SYNTHETIC_AID)            │ PendingIntent UID verified as com.miui.tsmclient
-        ▼                                       ▼
-com.android.nfc / com.google.android.nfc (HyperOsVersion -> hyperos3 / hyperos4)
-  ├── NfcTargetStateManager (dual slots: default / transient)
-  ├── NfcRoutingController (HOST routing + Native NCI)
-  ├── EnhanceHceWakeHelper (ACTION_WAKE_ENHANCE_HCE on-demand wake for extended apps)
-  ├── BaseNfcServiceHook + AidRoutingHook + HostEmulationHook
-  │     ├── RF_ON (default-only mode) ──► TsmDaemonHook / NfcEventMonitorService
-  │     └── APDU ──► HceApduForwarder ◄──► Target HostApduService
-  └── KitRuntimeHub (KitConfigStore / KitModuleConnection / KitHostBinderImpl / KitTsmBridgeServer)
-        ▲
-        │ Bidirectional AIDL (oneway IMiPayHCEKitModule / sync IMiPayHCEKitHost)
-        ▼
+com.miui.tsmclient (SystemAdapterRegistry -> HyperOsSystemAdapter + HyperOsSymbols)
+  ├── Core: WalletFeatureController (implements WalletEventListener)
+  │     ├── WalletCardStore + WalletEnhancedCardRepository + CardCoverLoader (raw Bitmap only)
+  │     ├── OrphanCardPolicy (set-diff reconciliation, 500ms debounce)
+  │     ├── ActivationBroadcaster (ACTION_SET_ACTIVE_HCE + enhanced callbacks)
+  │     └── WalletKitBridgeClient + WalletKitOverlayStore
+  └── Adapter: HyperOsWalletInjector (implements WalletInjectionPort)
+        ├── HyperOsCardManagerHook + HyperOsSyntheticCardFactory
+        ├── HyperOsDaemonHook (InternalDaemonService / NfcEventMonitorService)
+        ├── HyperOsQuickSwipeHook + HyperOsSlideViewRenderer
+        ├── HyperOsOrphanCleaner (geofences / custom time / util.r2|w2 / DaemonService)
+        └── wallet/kit/ (HyperOsKitUiHook / BalanceController / TransactionController / ReflectHelper)
+              │                                       ▲
+              │ ACTION_SET_ACTIVE_HCE                 │ Internal Binder bridge (ITsmKitBridge / INfcKitBridge)
+              │ (with EXTRA_SYNTHETIC_AID)            │ PendingIntent UID verified against adapter.walletPackages
+              ▼                                       ▼
+com.android.nfc / com.google.android.nfc (SystemAdapterRegistry -> HyperOsSystemAdapter)
+  ├── Core: NfcFeatureController (implements NfcEventListener)
+  │     ├── NfcTargetStateManager (dual slots: default / transient)
+  │     ├── HceApduForwarder ◄──► Target HostApduService
+  │     ├── EnhanceHceWakeHelper (ACTION_WAKE_ENHANCE_HCE on-demand wake for extended apps)
+  │     └── KitRuntimeHub (KitConfigStore / KitModuleConnection / KitHostBinderImpl / KitWalletBridgeServer)
+  └── Adapter: HyperOsNfcInjector (implements NfcInjectionPort)
+        ├── HyperOsNfcServiceHooks (NfcService / MiNfcAdapterService direct lookup + declaredClasses fallback)
+        ├── HyperOsNfcRoutingExecutor (HOST routing + Native NCI + 30ms discovery pause/resume)
+        └── adapter/aosp/ (AospAidRoutingInjector / AospHostEmulationInjector)
+              ▲
+              │ Bidirectional AIDL (oneway IMiPayHCEKitModule / sync IMiPayHCEKitHost)
+              ▼
 Third-party MiPayHCEKitService (standalone :MiPayHCEKit SDK)
 ```
 
@@ -43,9 +49,9 @@ Third-party MiPayHCEKitService (standalone :MiPayHCEKit SDK)
 
 ## `com.miui.tsmclient` hooks
 
-### Card management and safety barriers (`TsmCardManagerHook.kt`)
+### Card management and safety barriers (`HyperOsCardManagerHook.kt`)
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/tsm/hook/TsmCardManagerHook.kt`
+Source: `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsCardManagerHook.kt`
 
 #### 1. `CardInfoManager#hasCard()`
 - **Target class & method**: `com.miui.tsmclient.entity.CardInfoManager#hasCard()`
@@ -99,15 +105,15 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/tsm/hook/TsmCard
 - **Impact**: All per-card cloud API calls, eSE terminal operations, and lifecycle mutations.
 - **Purpose**: **Safety barrier 2** — prevents synthetic cards from ever touching physical eSE hardware or Xiaomi Cloud sync/delete endpoints.
 
-#### Synthetic card construction (`TsmSyntheticCardFactory.kt`)
+#### Synthetic card construction (`HyperOsSyntheticCardFactory.kt`)
 
-`app/src/main/java/com/akinachan/mipayhce/xposed/common/tsm/store/TsmSyntheticCardFactory.kt` constructs `MifareCardInfo` instances with `mCardType = "MIFARE_ENTRANCE"`, `mCardGroupId = 3`, `mMifareCardType = 7` (`CARD_TYPE_ONLINE_CPU`, so `isMiFareCard() == true`, `isM1Card() == false`, and `convert()` skips car-key conversion), `mApplyStatus = "ISSUED"`, `mHasIssue = true`, `mTechType = 7`, and `mCardArt = syntheticAid`. All write/cloud flags (`isSupportBackup`, `isBackedUp`, `isDeletable`, `isSupportDownload`, `isSupportQueryTransRecord`, `isSupportRecharge`, `isCustomizable`, `mIsSupportPersonalArt`) are set to `false`.
+`app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsSyntheticCardFactory.kt` constructs `MifareCardInfo` instances with `mCardType = "MIFARE_ENTRANCE"`, `mCardGroupId = 3`, `mMifareCardType = 7` (`CARD_TYPE_ONLINE_CPU`, so `isMiFareCard() == true`, `isM1Card() == false`, and `convert()` skips car-key conversion), `mApplyStatus = "ISSUED"`, `mHasIssue = true`, `mTechType = 7`, and `mCardArt = syntheticAid`. All write/cloud flags (`isSupportBackup`, `isBackedUp`, `isDeletable`, `isSupportDownload`, `isSupportQueryTransRecord`, `isSupportRecharge`, `isCustomizable`, `mIsSupportPersonalArt`) are set to `false`.
 
 ---
 
-### Background daemon and `RF_ON` integration (`TsmDaemonHook.kt`)
+### Background daemon and `RF_ON` integration (`HyperOsDaemonHook.kt`)
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/hook/TsmDaemonHook.kt`, `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos4/tsm/hook/TsmDaemonHook.kt`
+Source: `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsDaemonHook.kt` (parameterized by `HyperOsSymbols`)
 
 > HyperOS 4 symbol differences: `h3(Intent)` is `o3(Intent)`, `A3(Intent)` is `G3(Intent)`, and the `WeakReference<Context>` JADX fallback also checks `f11906a`.
 
@@ -158,13 +164,13 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/hook/TsmDa
 - **Impact**: Swipe-screen launch and Dynamic Island / Simple Swipe notification handling triggered by `com.miui.nfc.action.RF_ON`.
 - **Purpose**: Lets devices without physical eSE cards still trigger Xiaomi's swipe prompt or Dynamic Island notification when tapping a default HCE card.
 
-> Field resolution note: the `WeakReference<Context>` field in `InternalDaemonService$b` appears as `f12145a` in JADX decompilation and `a` at runtime. `TsmDaemonHook.getBinderContext()` resolves it in order: `a`, `f12145a`, then the first declared field assignable to `WeakReference`.
+> Field resolution note: the `WeakReference<Context>` field in `InternalDaemonService$b` appears as `f12145a` (OS3) / `f11906a` (OS4) in JADX decompilation and `a` at runtime. `HyperOsDaemonHook.getBinderContext()` checks `HyperOsSymbols.daemonBinderContextFields` in order, then falls back to the first declared field assignable to `WeakReference`.
 
 ---
 
-### Quick-swipe UI, settings icons, and fingerprint gate (`TsmQuickSwipeHook.kt`)
+### Quick-swipe UI, settings icons, and fingerprint gate (`HyperOsQuickSwipeHook.kt`)
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/hook/TsmQuickSwipeHook.kt`, `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos4/tsm/hook/TsmQuickSwipeHook.kt`
+Source: `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsQuickSwipeHook.kt`, `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsSlideViewRenderer.kt` (parameterized by `HyperOsSymbols`)
 
 > HyperOS 4 symbol differences: `ExtendTextPreference#f1` is `g1`; `com.miui.tsmclient.util.f3` is `l3`; `k7.n0#E7()` is `l7.l0#m7()` (`H0` -> `J0`, `f14164a` -> `f14132a`); `k7.n0#Z6(CardInfo)` is `l7.l0#I6(CardInfo)`.
 
@@ -233,9 +239,11 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/hook/TsmQu
 
 ---
 
-### MiPayHCEKit native UI and bridge (`TsmKitUiHook.kt` / `TsmKitHookSpec.kt`)
+### MiPayHCEKit native UI and bridge (`wallet/kit/` / `HyperOsSymbols.kt`)
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/kit/tsm/TsmKitUiHook.kt`, `TsmKitHookSpec.kt`, `TsmKitBridgeClient.kt`, `TsmKitOverlayStore.kt`
+Source:
+- Core layer: `app/src/main/java/com/akinachan/mipayhce/xposed/core/kit/wallet/WalletKitBridgeClient.kt`, `WalletKitOverlayStore.kt`
+- Adapter layer: `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/kit/` (`HyperOsKitUiHook.kt`, `HyperOsKitBalanceController.kt`, `HyperOsKitTransactionController.kt`, `HyperOsKitReflectHelper.kt`) and `HyperOsSymbols.kt`
 
 | Role | HyperOS 3 (`HYPER_OS_3`) | HyperOS 4 (`HYPER_OS_4`) |
 | :--- | :--- | :--- |
@@ -251,7 +259,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/kit/tsm/TsmKitUi
 #### 21b. `Application#onCreate()` / `CardInfoManager#getAll` (early context capture and bridge registration)
 - **Target class & method**: `android.app.Application#onCreate()`, `com.miui.tsmclient.entity.CardInfoManager#getAll(CacheLauncher)`
 - **Original purpose**: Process initialization and card list queries.
-- **Hook behavior**: Captures `Application` / `mContext` and calls `TsmKitBridgeClient.ensureRegistered(ctx)`, sending `ACTION_REGISTER_TSM_KIT_BRIDGE` with an immutable `PendingIntent` identity and `ITsmKitBridge.Stub` binder to `com.android.nfc` (and `com.google.android.nfc`).
+- **Hook behavior**: Captures `Application` / `mContext` and triggers `WalletKitBridgeClient.ensureRegistered(ctx)` via `listener.onWalletContextReady(ctx)`, sending `ACTION_REGISTER_TSM_KIT_BRIDGE` with an immutable `PendingIntent` identity and `ITsmKitBridge.Stub` binder to `adapter.nfcPackages`.
 - **Impact**: Main `com.miui.tsmclient` process startup.
 - **Purpose**: Completes the NFC-to-TSM Binder handshake and syncs in-memory balance overlays before the user ever opens the picker.
 
@@ -260,13 +268,13 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/kit/tsm/TsmKitUi
 - **Original purpose**: Creates and destroys the double-press picker fragment view.
 - **Hook behavior**: Tracks the active `SwitchCardFragment` with a `WeakReference` and triggers bridge registration if needed; clears the reference on destroy.
 - **Impact**: Foreground balance updates and foreground transaction results.
-- **Purpose**: Gives `TsmKitUiHook` access to the visible picker without leaking the fragment.
+- **Purpose**: Gives `HyperOsKitUiHook` access to the visible picker without leaking the fragment.
 
 #### 21d. `SwitchCardFragment#<updateBalance>(boolean)` / `<toggleFlipUi>()`
 - **Target class & method**: `k7.n0#n7(boolean)` / `v9()` (OS3), `l7.l0#W6(boolean)` / `Z8()` (OS4)
 - **Original purpose**: Lays out and toggles `layout_balance_reminder` and `btn_balance_reminder_recharge`; `toggleFlipUi` resets the recharge button visibility when flip-screen mode changes.
 - **Hook behavior**: Keeps synthetic cards as `MifareCardInfo` (never flips `isTransCard()` or `isSupportRecharge`). When the card stack is collapsed on a synthetic card:
-  - If `TsmKitOverlayStore` holds an entry for `syntheticAid`, mirrors `balanceFen` into `cardInfo.mCardBalance`, positions `layout_balance_reminder`, applies blur, formats `trans_card_balance_reminder_content` directly (avoiding the native `-100` to `1000` yuan cap in `n4`/`w4`), and sets recharge button visibility to `showRechargeButton && !isFlipTinyScreen`. Runs fade-in (`U8`/`z8`) only when transitioning from hidden to visible.
+  - If `WalletKitOverlayStore` (via `listener.getBalanceOverlay(aid)`) holds an entry for `syntheticAid`, mirrors `balanceFen` into `cardInfo.mCardBalance`, positions `layout_balance_reminder`, applies blur, formats `trans_card_balance_reminder_content` directly (avoiding the native `-100` to `1000` yuan cap in `n4`/`w4`), and sets recharge button visibility to `showRechargeButton && !isFlipTinyScreen`. Runs fade-in (`U8`/`z8`) only when transitioning from hidden to visible.
   - If no overlay exists, clears animations and hides `layout_balance_reminder`.
   - After `<toggleFlipUi>()`, re-enforces hidden recharge button when `showRechargeButton == false`.
   - Live `updateCardBalance` notifications mutate text and button visibility in place without flickering when already visible, or re-run `<updateBalance>(true)` plus finger/resource repositioning when visibility toggles.
@@ -276,7 +284,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/kit/tsm/TsmKitUi
 #### 21e. `<rechargeClickListener>#b(View)`
 - **Target class & method**: `k7.n0$h#b(View)` (OS3) / `l7.l0$h#b(View)` (OS4)
 - **Original purpose**: Handles recharge button taps after `OnValidClickListener`'s 850ms debounce, dismissing keyguard and launching `RechargeActivity` or access-card settings.
-- **Hook behavior**: Resolves the enclosing `SwitchCardFragment` by field type, reads `H0`/`J0` -> `CardInfo.mAid`, and for synthetic AIDs calls `bridgeClient.notifyChargeButtonPressed(ctx, aid)` and returns `null`.
+- **Hook behavior**: Resolves the enclosing `SwitchCardFragment` by field type, reads `H0`/`J0` -> `CardInfo.mAid`, and for synthetic AIDs calls `listener.onRechargeButtonClicked(ctx, aid)` (forwarded via `WalletKitBridgeClient.notifyChargeButtonPressed`) and returns `null`.
 - **Impact**: Recharge button clicks on synthetic cards.
 - **Purpose**: Keeps native click debouncing while routing clicks to the scoped MiPayHCEKit module over `INfcKitBridge` instead of opening TSM's own screens.
 
@@ -308,14 +316,16 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/kit/tsm/TsmKitUi
 
 ## `com.android.nfc` / `com.google.android.nfc` hooks
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/BaseNfcServiceHook.kt` (with `hyperos3/nfc/NfcServiceHook.kt` and `hyperos4/nfc/NfcServiceHook.kt`)
+Source: `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/nfc/` (`HyperOsNfcInjector.kt`, `HyperOsNfcServiceHooks.kt`, `HyperOsNfcRoutingExecutor.kt`) and `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/aosp/` (`AospAidRoutingInjector.kt`, `AospHostEmulationInjector.kt`, `AospNfcRoutingConstants.kt`).
+
+`HyperOsNfcServiceHooks.hookSeRoutingBridge()` uses the unified HyperOS 4 lookup strategy: it loads `com.android.nfc.NfcService$MiNfcAdapterService` directly first, then falls back to scanning `NfcService.declaredClasses` with per-class `try-catch` guards.
 
 > **System default wallet gating**: All NFC-side routing overrides, `RF_ON` wake-ups, APDU forwarding, and custom UID/ATS writes apply only when the real system default wallet is **Mi Wallet** (`ROUTE_ID_SMX = 1`). When switched to **HCE Wallet** (`0`) or any other wallet, the module suspends itself and resets custom UID/ATS back to native Android behavior.
 
 #### 22. `NfcService` constructors
 - **Target class & method**: All declared constructors of `com.android.nfc.NfcService`
 - **Original purpose**: Initializes the system NFC service, `DeviceHost`, and service context.
-- **Hook behavior**: Proceeds with construction, caches `nfcServiceInstance` and `nfcContext` (from constructor args or `mContext`), attaches `kitRuntimeHub.attachContext(ctx)`, and idempotently registers the receiver for `ACTION_SET_ACTIVE_HCE`, `ACTION_WAKE_ENHANCE_HCE` (`EnhanceHceWakeHelper`), and `ACTION_REGISTER_TSM_KIT_BRIDGE` (`KitTsmBridgeServer`) with `RECEIVER_EXPORTED` on API 33+. Method handles for `sendData`, `isNfcEnabled`, `getNciVersion`, `computeRoutingParameters`, `commitRouting`, and `applyRouting_ext` are resolved during hook installation.
+- **Hook behavior**: Proceeds with construction, caches `nfcServiceInstance` and `nfcContext` (from constructor args or `mContext`), calls `listener.onNfcServiceReady(ctx)` to attach `KitRuntimeHub`, and idempotently registers the receiver for `ACTION_SET_ACTIVE_HCE`, `ACTION_WAKE_ENHANCE_HCE` (`EnhanceHceWakeHelper`), and `ACTION_REGISTER_TSM_KIT_BRIDGE` (`KitWalletBridgeServer`) with `RECEIVER_EXPORTED` on API 33+. Method handles for `sendData`, `isNfcEnabled`, `getNciVersion`, `computeRoutingParameters`, `commitRouting`, and `applyRouting_ext` are resolved during hook installation.
 - **Impact**: Control entry point and IPC broadcast listener inside `com.android.nfc` / `com.google.android.nfc`.
 - **Purpose**: Establishes the control channel from TSM and caches handles required for routing commits, discovery toggling, and APDU replies.
 
@@ -336,7 +346,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/BaseNfcServi
 #### 24b. `NfcService$*#setSeRouting(int)`
 - **Target class & method**: `setSeRouting(int)` on any inner class declared in `com.android.nfc.NfcService` (`MiNfcAdapterService` AIDL implementation)
 - **Original purpose**: Switches the system default wallet (`0 = HCE Wallet`, `1 = Mi Wallet / eSE`, `2 = SIM`), updates `PREF_SET_DEFAULT_ROUTE_ID`, and clears/rebuilds/commits the NFCC routing table.
-- **Hook behavior**: Temporarily sets `walletSwitchBypass = true` around `chain.proceed()` so `setDefaultWallet`, `onNfcEnabled`, `computeRoutingParameters`, and `commitRouting` execute natively. After resetting the flag in `finally`, reads the real default wallet and calls `stateManager.onSystemWalletChanged(nowMiWallet)`. Switching away from Mi Wallet cancels deferred actions, clears the transient slot, unbinds the forwarder, and calls `resetNativeUidAndAtsIfNeeded()` to restore random UID and default ATS. Switching back to Mi Wallet re-activates any stored `defaultTarget` when no transient target is active.
+- **Hook behavior**: Temporarily sets `walletSwitchBypass = true` around `chain.proceed()` so `setDefaultWallet`, `onNfcEnabled`, `computeRoutingParameters`, and `commitRouting` execute natively. After resetting the flag in `finally`, reads the real default wallet and calls `listener.onSystemWalletChanged(nowMiWallet)`. Switching away from Mi Wallet cancels deferred actions, clears the transient slot, unbinds the forwarder, and calls `resetRadioIdentity()` to restore random UID and default ATS. Switching back to Mi Wallet re-activates any stored `defaultTarget` when no transient target is active.
 - **Impact**: Global NFC routing, discovery, `RF_ON` wake-up, APDU forwarding, and custom UID/ATS state across wallet switches.
 - **Purpose**: Ensures selecting HCE Wallet in system settings fully restores native Android card emulation (no MiPay popup, no leftover custom UID/ATS), while switching back to Mi Wallet seamlessly resumes hijacking.
 
@@ -357,7 +367,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/BaseNfcServi
 #### 27. `NfcService#computeAndSetRoutingParameters()`
 - **Target class & method**: `com.android.nfc.NfcService#computeAndSetRoutingParameters()`
 - **Original purpose**: Computes and pushes protocol and technology routing entries to `mDeviceHost`.
-- **Hook behavior**: When an HCE target is active, skips the original method and calls `routingController.applyHostProtocolAndTechRouting(this)`, setting Protocol ISO-DEP (`2, 1`) and Tech A/B/F (`1, 7`) to `HOST (0)` with power state `0x39` (plus `(2, 32, 0, 0x39)` and `(2, 4, 0, 1)` when `getNciVersion() == 16`). Otherwise proceeds.
+- **Hook behavior**: When an HCE target is active, skips the original method and calls `routingExecutor.applyHostProtocolAndTechRouting(this)`, setting Protocol ISO-DEP (`2, 1`) and Tech A/B/F (`1, 7`) to `HOST (0)` with power state `0x39` (plus `(2, 32, 0, 0x39)` and `(2, 4, 0, 1)` when `getNciVersion() == 16`). Otherwise proceeds.
 - **Impact**: Hardware-level protocol and technology routing in the NFCC.
 - **Purpose**: Ensures RF activation routes directly to Host (DH) rather than being captured by eSE.
 
@@ -398,27 +408,29 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/BaseNfcServi
 
 ---
 
-## MiPayHCEKit NFC runtime (`xposed/common/kit/nfc/`)
+## MiPayHCEKit NFC runtime (`xposed/core/kit/nfc/`)
 
 `KitRuntimeHub` manages third-party bidirectional AIDL sessions inside `com.android.nfc` without adding extra hooks:
 
 - `KitConfigStore`: watches `KEY_KIT_MODULES_JSON` and `KEY_CARDS_JSON` in `RemotePreferences`, re-verifies `ACTION_MODULE_SERVICE` (`setPackage` + exact component match), API version compatibility, module UID, and `META_DATA_STATIC_SCOPE` intersection via `PackageManager`, and maps standard/extended `cardId` values back to `serviceKey`.
 - `KitModuleConnection`: handles `bindServiceAsUser`, backoff reconnects (1s to 30s), and per-module single-thread daemon dispatch (`MiPayHCEKit-Disp-<shortName>`). On unload, it invalidates the host binder, clears owned volatile balances, sends `oneway onModuleUnloaded`, and unbinds after 300ms.
 - `KitHostBinderImpl`: per-session `IMiPayHCEKitHost.Stub` checking session liveness, `Binder.getCallingUid()`, and live scope config on every call. `startActivity` and `startService` require an explicit non-blank `ComponentName`, `selector == null`, and a target package in the module itself or its active scoped services, stripping all four `FLAG_GRANT_*_URI_PERMISSION` bits before launching under `Binder.clearCallingIdentity()`.
-- `KitTsmBridgeServer`: authenticates `ACTION_REGISTER_TSM_KIT_BRIDGE` by verifying `PendingIntent` `creatorPackage` and `creatorUid` against `com.miui.tsmclient`'s UID, and checks calling UID in `INfcKitBridge#onChargeButtonPressed`. Balance overlays live only in memory (`ConcurrentHashMap`) and push via `syncBalanceOverlays` when TSM connects.
+- `KitWalletBridgeServer`: authenticates `ACTION_REGISTER_TSM_KIT_BRIDGE` by verifying `PendingIntent` `creatorPackage` and `creatorUid` against the UID of packages in `SystemAdapter.walletPackages`, and checks calling UID in `INfcKitBridge#onChargeButtonPressed`. Balance overlays live only in memory (`ConcurrentHashMap`) and push via `syncBalanceOverlays` when the wallet connects.
 
 ---
 
-## Orphan config garbage collection (`TsmOrphanCardCleaner`)
+## Orphan config garbage collection (`OrphanCardPolicy` / `HyperOsOrphanCleaner`)
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/store/TsmOrphanCardCleaner.kt`, `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos4/tsm/store/TsmOrphanCardCleaner.kt`
+Source:
+- Core policy: `app/src/main/java/com/akinachan/mipayhce/xposed/core/wallet/store/OrphanCardPolicy.kt`
+- HyperOS implementation: `app/src/main/java/com/akinachan/mipayhce/xposed/adapter/hyperos/wallet/HyperOsOrphanCleaner.kt`
 
-`TsmOrphanCardCleaner` runs on a single background thread (`MiPayHCE-GC`) with a 500ms debounce, triggered by `TsmCardStore` (`onCardsChanged`), `TsmCardManagerHook#getAll`, and `TsmDaemonHook#A3`. Using set-diff reconciliation, it distinguishes *deleted* vs *disabled-or-deleted* synthetic AIDs (extended-service sub-cards are only removed after `get_cards` succeeds in the current session):
+`OrphanCardPolicy` runs on a single background thread (`MiPayHCE-GC`) with a 500ms debounce, triggered by `WalletCardStore` config updates and `WalletFeatureController.onSystemStateSynced`. Using set-diff reconciliation, it distinguishes deleted vs. disabled-or-deleted synthetic AIDs (extended-service sub-cards are only removed after `get_cards` succeeds in the current session), then delegates removal to `WalletInjectionPort.cleanupOrphanCards(...)`:
 
-- **Geofences**: Reads the fence map from `com.miui.tsmclient.geofence.b#k(Context)` and invokes `com.miui.tsmclient.geofence.g#p().i(aid)` for deleted synthetic AIDs.
+- **Geofences**: Reads the fence map from `com.miui.tsmclient.geofence.b#k(Context)` (checking `a`, `f11081a`, and `f11289a`) and invokes `com.miui.tsmclient.geofence.g#p().i(aid)` for deleted synthetic AIDs.
 - **Custom time-slot rules**: Reads `RfCardsCustomTimeManager#getInstance(Context).getCustomTimeCards()` and calls `delete(aid)` for deleted synthetic AIDs.
-- **Default & quick-pick prefs**: Checks `com.miui.tsmclient.util.r2` default RF card (`h`/`v`) and `key_rf_intelligent_quick_card_aid` (`j`/`t`), clearing entries that point to disabled or deleted synthetic AIDs.
-- **Active record & route release**: Checks `InternalDaemonService$a#d()`, clears matching records via `c()`, and calls `notifier.deactivateDefault(context)`. If any state changed, invokes `DaemonService#i(Context)` (`INIT_SE_CARDS`) to resync.
+- **Default & quick-pick prefs**: Checks `HyperOsSymbols.prefUtilClass` (`com.miui.tsmclient.util.r2` on OS3, `com.miui.tsmclient.util.w2` on OS4) default RF card (`h`/`v`) and `key_rf_intelligent_quick_card_aid` (`j`/`t`), clearing entries that point to disabled or deleted synthetic AIDs.
+- **Active record & route release**: Checks `InternalDaemonService$a#d()`, clears matching records via `c()`, and triggers `onCardDeactivated(..., ActivationMode.PERSISTENT)`. If any state changed, invokes `DaemonService#i(Context)` (`INIT_SE_CARDS`) to resync.
 
 ---
 
@@ -426,7 +438,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/store/TsmO
 
 - **JNI bridge**: `com.akinachan.mipayhce.xposed.common.nfc.NciNativeBridge`. It stays in `xposed.common.nfc` to match static JNI symbol names in `app/src/main/native/jni/nci_jni_bridge.cpp`.
 - **Symbol lookup**: `app/src/main/native/nci/nci_symbol_resolver.cpp` uses `dl_iterate_phdr` to scan `PT_DYNAMIC` `DT_GNU_HASH` / `DT_HASH` tables (requiring `st_shndx != SHN_UNDEF`) for `NFA_SetConfig`, working with non-zero offset `mmap` libraries inside `NQNfcNci-v1.apk`.
-- **Update sequence**: in `NfcRoutingController.reapplyNfccRouting()`, activation sends `MSG_TECH_AUTO_RECOVERY (1001)` before `commitRouting()`. Afterwards it pauses discovery (`applyRouting_ext(false)`), writes NCI parameters, sleeps 30ms, and resumes discovery (`applyRouting_ext(true)`).
+- **Update sequence**: in `HyperOsNfcRoutingExecutor.reapplyRouting()`, `APPLY_TARGET` sends `MSG_TECH_AUTO_RECOVERY (1001)` before `commitRouting()`. Afterwards it pauses discovery (`applyRouting_ext(false)`), invokes `setCustomUid` / `setCustomAts`, sleeps 30ms, and resumes discovery (`applyRouting_ext(true)`).
 
 | Parameter | NCI PMID | Behavior and restore value |
 | :--- | :--- | :--- |
@@ -439,7 +451,7 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/hyperos3/tsm/store/TsmO
 
 ## Dual-slot state machine
 
-Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/state/NfcTargetStateManager.kt`
+Source: `app/src/main/java/com/akinachan/mipayhce/xposed/core/nfc/state/NfcTargetStateManager.kt`
 
 | Broadcast | `transientTarget` | Behavior |
 | :--- | :--- | :--- |
@@ -456,56 +468,70 @@ Source: `app/src/main/java/com/akinachan/mipayhce/xposed/common/nfc/state/NfcTar
 
 ```text
 app/src/main/aidl/com/akinachan/mipayhce/xposed/common/kit/
-├── INfcKitBridge.aidl                  # TSM -> NFC internal oneway bridge (recharge button)
-└── ITsmKitBridge.aidl                  # NFC -> TSM internal oneway bridge (tx result / balances)
+├── INfcKitBridge.aidl                  # Wallet -> NFC internal oneway bridge (recharge button)
+└── ITsmKitBridge.aidl                  # NFC -> Wallet internal oneway bridge (tx result / balances)
 
 app/src/main/java/com/akinachan/mipayhce/xposed/
-├── MiPayHceModule.kt                   # libxposed entry point, dispatches OS3 / OS4 hooks
+├── MiPayHceModule.kt                   # libxposed entry point, dispatches via SystemAdapterRegistry
 ├── common/
-│   ├── HyperOsVersion.kt               # Reads ro.mi.os.version.name for HyperOS 3 vs 4
 │   ├── ReflectUtils.kt                 # Reflection field helpers and JSON utilities
-│   ├── kit/
-│   │   ├── nfc/
-│   │   │   ├── KitConfigStore.kt       # RemotePreferences, static scope intersection, UID check
-│   │   │   ├── KitHostBinderImpl.kt    # Per-session IMiPayHCEKitHost and Intent sanitization
-│   │   │   ├── KitModuleConnection.kt  # Binding, backoff reconnect, single-thread dispatch
-│   │   │   ├── KitRuntimeHub.kt        # NFC-side MiPayHCEKit coordinator
-│   │   │   └── KitTsmBridgeServer.kt   # UID-verified TSM bridge and volatile overlay map
-│   │   └── tsm/
-│   │       ├── TsmKitBridgeClient.kt   # TSM bridge registration (PendingIntent) and reconnect
-│   │       ├── TsmKitHookSpec.kt       # HyperOS 3 / 4 obfuscated symbol table
-│   │       ├── TsmKitOverlayStore.kt   # TSM-side volatile in-memory balance store
-│   │       └── TsmKitUiHook.kt         # Balance bar, recharge button, tx result, upload guard
+│   └── nfc/
+│       └── NciNativeBridge.kt          # JNI bridge (fixed package for static JNI symbols)
+├── core/                               # Feature layer (no ROM classes, symbols, or View code)
+│   ├── port/
+│   │   ├── PortModels.kt               # RoutingAction, ActivationMode, CardCategory, descriptors
+│   │   ├── SystemAdapter.kt            # Adapter entry contract
+│   │   ├── NfcInjectionPort.kt         # NFC injection port and NfcEventListener
+│   │   └── WalletInjectionPort.kt      # Wallet injection port and WalletEventListener
 │   ├── nfc/
-│   │   ├── BaseNfcServiceHook.kt       # Shared NfcService hooks, receivers, KitRuntimeHub wiring
-│   │   ├── EnhanceHceWakeHelper.kt     # ACTION_WAKE_ENHANCE_HCE wake bridge for extended apps
-│   │   ├── NciNativeBridge.kt          # JNI bridge (fixed package for static JNI symbols)
-│   │   ├── forward/
-│   │   │   └── HceApduForwarder.kt     # Cross-user HostApduService bind, APDU forward & reply hook
-│   │   ├── hook/
-│   │   │   ├── AidRoutingHook.kt       # AidRoutingManager.configureRouting hook
-│   │   │   └── HostEmulationHook.kt    # HostEmulationManager hook and RF/APDU event dispatch
-│   │   ├── routing/
-│   │   │   └── NfcRoutingController.kt # HOST protocol/tech routing, commitRouting, NCI writes
-│   │   └── state/
-│   │       ├── ActiveHceTarget.kt      # Target card model (syntheticAid, persistent, TTL)
-│   │       └── NfcTargetStateManager.kt# Dual-slot state machine and selection change callbacks
-│   └── tsm/
-│       ├── bridge/
-│       │   └── TsmActivationNotifier.kt# ACTION_SET_ACTIVE_HCE (with syntheticAid) and EventBus
-│       ├── hook/
-│       │   └── TsmCardManagerHook.kt   # Read-only CardInfoManager injection, real AIDs, barriers
-│       ├── render/
-│       │   └── TsmSlideViewRenderer.kt # Cover cache, SlideView rendering, settings thumbnails
-│       └── store/
-│           ├── OrphanCardReconciler.kt # Orphan config reconciliation interface
-│           ├── TsmCardStore.kt         # RemotePreferences listener, caches, AID lookup
-│           ├── TsmEnhancedCardRepository.kt # Dual-tier snapshot cache and async wake refresh
-│           └── TsmSyntheticCardFactory.kt   # Safe MifareCardInfo (CPU access card) factory
-├── hyperos3/
-│   ├── nfc/NfcServiceHook.kt           # OS3 getSeRouting / setSeRouting lookup
-│   └── tsm/                            # OS3 TsmClientHook / TsmDaemonHook / TsmQuickSwipeHook / TsmOrphanCardCleaner
-└── hyperos4/
-    ├── nfc/NfcServiceHook.kt           # OS4 MiNfcAdapterService lookup
-    └── tsm/                            # OS4 TsmClientHook / TsmDaemonHook / TsmQuickSwipeHook / TsmOrphanCardCleaner
+│   │   ├── NfcFeatureController.kt     # NFC controller (broadcasts, deferred routing, Kit hub)
+│   │   ├── forward/HceApduForwarder.kt # Cross-user HostApduService bind and APDU forwarding
+│   │   ├── state/
+│   │   │   ├── ActiveHceTarget.kt      # Target card model (syntheticAid, persistent, TTL)
+│   │   │   └── NfcTargetStateManager.kt# Dual-slot state machine and wallet-switch suspend
+│   │   └── wake/EnhanceHceWakeHelper.kt# ACTION_WAKE_ENHANCE_HCE wake helper for extended apps
+│   ├── wallet/
+│   │   ├── WalletFeatureController.kt  # Wallet controller
+│   │   ├── bridge/ActivationBroadcaster.kt # ACTION_SET_ACTIVE_HCE broadcasts and enhanced callbacks
+│   │   ├── media/CardCoverLoader.kt    # Cover decoding, 3-tier cache, gradient fallback (raw Bitmap)
+│   │   └── store/
+│   │       ├── OrphanCardPolicy.kt     # Orphan set-diff policy and 500ms debounced executor
+│   │       ├── WalletCardStore.kt      # RemotePreferences listener, caches, AID lookup
+│   │       └── WalletEnhancedCardRepository.kt # Dual-tier snapshot cache and async wake refresh
+│   └── kit/
+│       ├── nfc/
+│       │   ├── KitConfigStore.kt       # RemotePreferences, static scope intersection, UID check
+│       │   ├── KitHostBinderImpl.kt    # Per-session IMiPayHCEKitHost and Intent sanitization
+│       │   ├── KitModuleConnection.kt  # Binding, backoff reconnect, single-thread dispatch
+│       │   ├── KitRuntimeHub.kt        # NFC-side MiPayHCEKit coordinator
+│       │   └── KitWalletBridgeServer.kt# Wallet bridge UID-verified via adapter.walletPackages
+│       └── wallet/
+│           ├── WalletKitBridgeClient.kt# Wallet bridge registration (PendingIntent) and reconnect
+│           └── WalletKitOverlayStore.kt# Volatile in-memory balance overlay map
+└── adapter/                            # Injection layer (ROM implementations)
+    ├── SystemAdapterRegistry.kt        # Adapter registry, priority resolution, dynamic scope list
+    ├── aosp/
+    │   ├── AospAidRoutingInjector.kt   # Standard AidRoutingManager.configureRouting hook
+    │   ├── AospHostEmulationInjector.kt# Standard HostEmulationManager hook
+    │   └── AospNfcRoutingConstants.kt  # Routing and power-state constants
+    └── hyperos/                        # Unified HyperOS 3 / 4 adapter
+        ├── HyperOsSystemAdapter.kt     # Device detection, version dispatch, port factory
+        ├── HyperOsSymbols.kt           # HyperOS 3 / 4 obfuscated symbol table
+        ├── nfc/
+        │   ├── HyperOsNfcInjector.kt   # NfcInjectionPort orchestrator and debounced RF_ON
+        │   ├── HyperOsNfcServiceHooks.kt # NfcService hooks and MiNfcAdapterService lookup
+        │   └── HyperOsNfcRoutingExecutor.kt # Single-thread routing rebuild and NCI writes
+        └── wallet/
+            ├── HyperOsWalletInjector.kt     # WalletInjectionPort orchestrator and EventBus post
+            ├── HyperOsCardManagerHook.kt    # Read-only CardInfoManager injection, real AIDs, barriers
+            ├── HyperOsDaemonHook.kt         # InternalDaemonService / NfcEventMonitorService hooks
+            ├── HyperOsQuickSwipeHook.kt     # Picker, settings icons, notification icons, fp gate
+            ├── HyperOsSlideViewRenderer.kt  # SlideView binding and thumbnail/notification icons
+            ├── HyperOsSyntheticCardFactory.kt # Safe MifareCardInfo (CPU access card) factory
+            ├── HyperOsOrphanCleaner.kt      # Geofence, time-rule, r2|w2, ActivateRecord cleanup
+            └── kit/
+                ├── HyperOsKitUiHook.kt            # Lifecycle, context capture, UploadHciEventWorker guard
+                ├── HyperOsKitBalanceController.kt # Balance bar rendering, blur, recharge click
+                ├── HyperOsKitTransactionController.kt # Foreground result, Island/DoubleClick, HciEventInfo
+                └── HyperOsKitReflectHelper.kt     # Reflection, resource, and amount helpers
 ```

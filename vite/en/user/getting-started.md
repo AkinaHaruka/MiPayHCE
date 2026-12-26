@@ -11,7 +11,7 @@ MiPay HCE is an LSPosed module built on libxposed API 102 and Material 3. It inj
 ## Installation and activation
 
 1. Install the APK from [GitHub Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) or [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce), or build it from source via [Technical notes and building](/en/dev/technical-notes).
-2. Enable MiPay HCE in LSPosed and select `com.miui.tsmclient` and `com.android.nfc` (or `com.google.android.nfc`) in the module scope.
+2. Enable MiPay HCE in LSPosed. The module uses dynamic scope (`staticScope=false`): opening MiPay HCE detects the active system adapter and requests missing installed scope packages (`com.miui.tsmclient` and `com.android.nfc` / `com.google.android.nfc`). You can also trigger or inspect scope status from Settings, or select the packages manually in LSPosed.
 3. Restart those processes or reboot the device.
 
 ## Adding HCE cards
@@ -49,4 +49,4 @@ MiPayHCE stores only the enabled flag and selected scope for each module; it doe
 - In Xiaomi Smart cards settings, you can set an injected HCE card as your Default Card or use it with Smart Card Selection, scheduled time-slot switching, and geofencing. Both settings pages show your custom card thumbnails.
 - With a default HCE card configured, screen-off and lockscreen tapping are supported and can trigger MiPay's native swipe prompt or Dynamic Island notification.
 - Leaving the double-press picker, expanding the wallet, switching to a real card, or hitting the 65s timeout falls back to the default HCE card if one is set, or restores eSE routing otherwise. Toggling NFC or rebooting re-syncs the default HCE card automatically.
-- In MiPay HCE Settings, you can enable lockscreen fingerprint verification (`requireDeviceUnlock="true"`), require fingerprint verification per service (for both standard and extended services), and view the supported Extend and MiPayHCEKit protocol version ranges.
+- In MiPay HCE Settings, you can view the active system adapter and dynamic scope status (including per-package status and a button to request missing scope), enable lockscreen fingerprint verification (`requireDeviceUnlock="true"`), require fingerprint verification per service (for both standard and extended services), and view the supported Extend and MiPayHCEKit protocol version ranges.

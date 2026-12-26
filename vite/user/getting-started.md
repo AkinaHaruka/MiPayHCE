@@ -11,7 +11,7 @@ MiPay HCE 是一个基于 libxposed API 102 和 Material 3 的 LSPosed 模块，
 ## 安装与启用
 
 1. 从 [GitHub Releases](https://github.com/AkinaHaruka/MiPayHCE/releases) 或 [Xposed Modules Repo](https://github.com/Xposed-Modules-Repo/com.akinachan.mipayhce) 下载安装 APK，自行编译参考[技术说明与构建](/dev/technical-notes)。
-2. 在 LSPosed 管理器中启用 MiPay HCE，勾选 `com.miui.tsmclient` 和 `com.android.nfc`（或 `com.google.android.nfc`）两个作用域。
+2. 在 LSPosed 管理器中启用 MiPay HCE。模块使用动态作用域（`staticScope=false`）：打开 MiPay HCE 后会自动检测当前系统适配器并申请已安装的目标作用域（`com.miui.tsmclient` 与 `com.android.nfc` / `com.google.android.nfc`），也可以在「设置」页手动刷新、申请或直接在 LSPosed 中勾选。
 3. 重启这两个作用域进程，或者直接重启手机。
 
 ## 添加 HCE 卡面
@@ -49,4 +49,4 @@ MiPayHCE 仅保存模块的启用状态与作用域选择，不代模块存储�
 - 在小米智能卡设置中，可以把注入的 HCE 卡设为默认卡，或者加入智能选卡、自定义时间段切卡与地理围栏规则。默认卡与智能选卡设置页会直接显示自定义卡面缩略图。
 - 设为默认 HCE 卡后，支持息屏和锁屏贴卡刷卡，并可触发小米原生刷卡通知或灵动岛提示。
 - 退出双击选卡页、展开卡包、切回真卡或超过 65 秒临时超时后，如果当前设置了默认 HCE 卡会回退到默认卡，否则恢复 eSE 路由。开关 NFC 或重启手机后会自动重新同步默认 HCE 卡路由。
-- 在 MiPay HCE「设置」页可以开启锁屏指纹验证（针对 `requireDeviceUnlock="true"` 服务）、指定必须验证指纹的服务（标准与扩展服务都支持），以及查看模块支持的 Extend 与 MiPayHCEKit 协议版本范围。
+- 在 MiPay HCE「设置」页可以查看当前命中的系统适配器与动态作用域授权状态（支持逐包查看和申请缺失作用域），开启锁屏指纹验证（针对 `requireDeviceUnlock="true"` 服务）、指定必须验证指纹的服务（标准与扩展服务都支持），以及查看模块支持的 Extend 与 MiPayHCEKit 协议版本范围。
