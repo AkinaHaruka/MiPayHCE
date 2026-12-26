@@ -9,6 +9,7 @@ object SharedConstants {
     const val KEY_ENHANCED_CARDS_CACHE_JSON = "enhanced_hce_cards_cache_json"
     const val KEY_REQUIRE_FP_WHEN_LOCKED = "require_fp_for_unlock_hce"
     const val KEY_FORCED_FP_SERVICES = "forced_fp_hce_services"
+    const val KEY_KIT_MODULES_JSON = "kit_modules_json"
     const val LOCAL_COVERS_DIR = "covers"
     const val ENHANCED_COVER_PREFIX = "enh_cover_"
 
@@ -20,10 +21,12 @@ object SharedConstants {
 
     const val ACTION_SET_ACTIVE_HCE = "com.akinachan.mipayhce.ACTION_SET_ACTIVE_HCE"
     const val ACTION_WAKE_ENHANCE_HCE = "com.akinachan.mipayhce.ACTION_WAKE_ENHANCE_HCE"
+    const val ACTION_REGISTER_TSM_KIT_BRIDGE = "com.akinachan.mipayhce.ACTION_REGISTER_TSM_KIT_BRIDGE"
     const val EXTRA_ACTIVE = "active"
     const val EXTRA_PACKAGE_NAME = "package_name"
     const val EXTRA_SERVICE_NAME = "service_name"
     const val EXTRA_CARD_ID = "card_id"
+    const val EXTRA_SYNTHETIC_AID = "synthetic_aid"
     const val EXTRA_CARD_NAME = "card_name"
     const val EXTRA_AIDS = "aids"
     const val EXTRA_CUSTOM_UID = "custom_uid"
@@ -31,6 +34,13 @@ object SharedConstants {
     const val EXTRA_ENHANCE_AUTHORITY = "enhance_authority"
     const val EXTRA_RESULT_RECEIVER = "result_receiver"
     const val EXTRA_PERSISTENT = "persistent"
+    const val EXTRA_TSM_KIT_BRIDGE_BUNDLE = "tsm_kit_bridge_bundle"
+    const val EXTRA_TSM_KIT_BRIDGE_BINDER = "tsm_kit_bridge_binder"
+    const val EXTRA_TSM_KIT_IDENTITY = "tsm_kit_identity"
+
+    const val KIT_OVERLAY_KEY_CARD_ID = "card_id"
+    const val KIT_OVERLAY_KEY_BALANCE_FEN = "balance_fen"
+    const val KIT_OVERLAY_KEY_SHOW_RECHARGE = "show_recharge"
 
     const val PKG_TSM_CLIENT = "com.miui.tsmclient"
     const val PKG_ANDROID_NFC = "com.android.nfc"

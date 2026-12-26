@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.akinachan.mipayhce.R
 import com.akinachan.mipayhce.ui.components.XposedStatusChip
 import com.akinachan.mipayhce.ui.sheets.CardEditorBottomSheet
@@ -52,6 +54,9 @@ fun MainScreen(viewModel: MainViewModel) {
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val requireFpWhenLocked by viewModel.requireFpWhenLocked.collectAsState()
     val forcedFpServices by viewModel.forcedFpServices.collectAsState()
+    val kitModules by viewModel.kitModules.collectAsState()
+    val kitModuleConfigs by viewModel.kitModuleConfigs.collectAsState()
+    val isScanningKitModules by viewModel.isScanningKitModules.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -112,19 +117,49 @@ fun MainScreen(viewModel: MainViewModel) {
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Rounded.CreditCard, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_added_cards)) }
+                    label = {
+                        Text(
+                            text = stringResource(R.string.tab_added_cards),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Rounded.Nfc, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_hce_scanner)) }
+                    label = {
+                        Text(
+                            text = stringResource(R.string.tab_hce_scanner),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Rounded.Extension, contentDescription = null) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.tab_modules),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_settings)) }
+                    label = {
+                        Text(
+                            text = stringResource(R.string.tab_settings),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
         }
@@ -167,7 +202,22 @@ fun MainScreen(viewModel: MainViewModel) {
                 onAddEnhancedService = viewModel::addEnhancedService
             )
 
-            2 -> SettingsTab(
+            2 -> ModulesTab(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                modules = kitModules,
+                moduleConfigs = kitModuleConfigs,
+                isScanning = isScanningKitModules,
+                cards = cards,
+                enhancedServices = enhancedServices,
+                scannedServices = services,
+                onToggleEnabled = viewModel::toggleKitModuleEnabled,
+                onToggleServiceScope = viewModel::toggleKitModuleServiceScope,
+                onSelectRecommendedScopes = viewModel::selectRecommendedKitScopes
+            )
+
+            3 -> SettingsTab(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),

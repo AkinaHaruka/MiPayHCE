@@ -4,6 +4,8 @@
     public <init>();
 }
 -keep class com.akinachan.mipayhce.xposed.** { *; }
+-keep class com.akinachan.mipayhce.kit.** { *; }
+-keep class com.akinachan.mipayhce.xposed.common.kit.** { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }

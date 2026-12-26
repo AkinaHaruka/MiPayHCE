@@ -27,7 +27,8 @@ class HceApduForwarder(
     private val module: XposedModule,
     private val context: Context,
     private val target: ActiveHceTarget,
-    private val onResponse: (ByteArray) -> Unit
+    private val onResponse: (ByteArray) -> Unit,
+    private val onApduResponseSent: ((ByteArray) -> Unit)? = null
 ) {
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -44,6 +45,11 @@ class HceApduForwarder(
                     val response = msg.data?.getByteArray("data")
                     if (response != null && response.isNotEmpty()) {
                         onResponse(response)
+                        try {
+                            onApduResponseSent?.invoke(response)
+                        } catch (t: Throwable) {
+                            module.log(Log.WARN, MiPayHceModule.TAG, "onApduResponseSent callback failed", t)
+                        }
                     }
                 }
 

@@ -18,6 +18,8 @@ android {
 
         buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
         buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
+        buildConfigField("int", "KIT_PROTOCOL_MIN_VERSION", "1")
+        buildConfigField("int", "KIT_PROTOCOL_MAX_VERSION", "1")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -49,6 +51,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
@@ -59,6 +62,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":mipayhcekit"))
+
     // libxposed API 102
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")

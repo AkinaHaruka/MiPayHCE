@@ -15,13 +15,19 @@ internal class NfcTargetStateManager(
     private val isMiWalletSelected: () -> Boolean,
     private val onApplyTarget: (target: ActiveHceTarget, reason: String) -> Unit,
     private val onRestoreEse: (reason: String) -> Unit,
-    private val onSuspendToNativeWallet: (reason: String) -> Unit
+    private val onSuspendToNativeWallet: (reason: String) -> Unit,
+    private val onEffectiveTargetChanged: (prev: ActiveHceTarget?, next: ActiveHceTarget?) -> Unit = { _, _ -> }
 ) {
     @Volatile
     private var defaultTarget: ActiveHceTarget? = null
 
     @Volatile
     private var transientTarget: ActiveHceTarget? = null
+
+    private val selectionNotifyLock = Any()
+
+    @Volatile
+    private var lastNotifiedEffectiveTarget: ActiveHceTarget? = null
 
     private val routingHijacked = AtomicBoolean(false)
     private val expiryHandler = Handler(Looper.getMainLooper())
@@ -71,6 +77,10 @@ internal class NfcTargetStateManager(
         val enhanceAuthority = intent.getStringExtra(SharedConstants.EXTRA_ENHANCE_AUTHORITY)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+        val syntheticAid = intent.getStringExtra(SharedConstants.EXTRA_SYNTHETIC_AID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: ActiveHceTarget.fallbackSyntheticAid(pkg, svc, cardId, enhanceAuthority)
 
         val target = ActiveHceTarget(
             packageName = pkg,
@@ -82,7 +92,8 @@ internal class NfcTargetStateManager(
             customAtsHex = customAtsHex,
             enhanceAuthority = enhanceAuthority,
             activatedAtMs = System.currentTimeMillis(),
-            persistent = persistent
+            persistent = persistent,
+            syntheticAid = syntheticAid
         )
 
         val miWallet = isMiWalletSelected()
@@ -100,6 +111,7 @@ internal class NfcTargetStateManager(
                     MiPayHceModule.TAG,
                     "Default HCE target stored while system wallet is not Mi Wallet; waiting for switch back"
                 )
+                notifyEffectiveTargetIfChanged(null)
                 return
             }
             if (transientTarget == null) {
@@ -119,6 +131,7 @@ internal class NfcTargetStateManager(
                     "Default HCE target stored while transient target (${transientTarget?.cardName}) is active"
                 )
             }
+            notifyEffectiveTargetIfChanged(computeEffectiveTarget(miWallet = true))
         } else {
             if (!miWallet) {
                 module.log(
@@ -126,6 +139,7 @@ internal class NfcTargetStateManager(
                     MiPayHceModule.TAG,
                     "Ignoring transient HCE activation ($cardName) because system wallet is not Mi Wallet"
                 )
+                notifyEffectiveTargetIfChanged(null)
                 return
             }
             transientTarget = target
@@ -145,6 +159,7 @@ internal class NfcTargetStateManager(
             } else {
                 activateRouting(target, "activate:$cardName")
             }
+            notifyEffectiveTargetIfChanged(computeEffectiveTarget(miWallet = true))
         }
     }
 
@@ -154,6 +169,7 @@ internal class NfcTargetStateManager(
             transientTarget = null
             routingHijacked.set(false)
             onSuspendToNativeWallet("wallet_switched_away_from_mi")
+            notifyEffectiveTargetIfChanged(null)
             return
         }
         val def = defaultTarget
@@ -161,6 +177,7 @@ internal class NfcTargetStateManager(
             module.log(Log.INFO, MiPayHceModule.TAG, "System wallet switched to Mi Wallet; activating default HCE target: ${def.cardName}")
             activateRouting(def, "activate:wallet_switched_to_mi:${def.cardName}")
         }
+        notifyEffectiveTargetIfChanged(computeEffectiveTarget(miWallet = true))
     }
 
     private fun activateRouting(target: ActiveHceTarget, reason: String) {
@@ -178,6 +195,7 @@ internal class NfcTargetStateManager(
 
         if (!isMiWalletSelected()) {
             routingHijacked.set(false)
+            notifyEffectiveTargetIfChanged(null)
             return
         }
 
@@ -193,10 +211,12 @@ internal class NfcTargetStateManager(
                     "Default HCE target matches cleared transient target; keeping active NFCC routing"
                 )
             }
+            notifyEffectiveTargetIfChanged(computeEffectiveTarget(miWallet = true))
             return
         }
 
         restoreEseIfNeeded(reason)
+        notifyEffectiveTargetIfChanged(null)
     }
 
     private fun clearDefaultTarget(reason: String) {
@@ -207,11 +227,36 @@ internal class NfcTargetStateManager(
 
         if (!isMiWalletSelected()) {
             routingHijacked.set(false)
+            notifyEffectiveTargetIfChanged(null)
             return
         }
 
         if (transientTarget == null) {
             restoreEseIfNeeded(reason)
+        }
+        notifyEffectiveTargetIfChanged(computeEffectiveTarget(miWallet = true))
+    }
+
+    private fun computeEffectiveTarget(miWallet: Boolean): ActiveHceTarget? {
+        if (!miWallet) return null
+        val t = transientTarget
+        if (t != null && !t.isExpired()) return t
+        return defaultTarget
+    }
+
+    private fun notifyEffectiveTargetIfChanged(next: ActiveHceTarget?) {
+        synchronized(selectionNotifyLock) {
+            val prev = lastNotifiedEffectiveTarget
+            if (prev?.syntheticAid == next?.syntheticAid) {
+                lastNotifiedEffectiveTarget = next
+                return
+            }
+            lastNotifiedEffectiveTarget = next
+            try {
+                onEffectiveTargetChanged(prev, next)
+            } catch (t: Throwable) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "onEffectiveTargetChanged callback failed", t)
+            }
         }
     }
 

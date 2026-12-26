@@ -6,6 +6,7 @@ import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.data.model.InjectedHceCard
 import com.akinachan.mipayhce.enhance.EnhanceCard
 import com.akinachan.mipayhce.enhance.EnhancedHceServiceConfig
+import com.akinachan.mipayhce.kit.KitModuleConfig
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -166,6 +167,27 @@ object XposedServiceBridge {
         }
     }
 
+    fun loadLocalKitModules(context: Context): List<KitModuleConfig> {
+        val prefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        val json = prefs.getString(SharedConstants.KEY_KIT_MODULES_JSON, null)
+        return KitModuleConfig.listFromJson(json)
+    }
+
+    fun saveKitModules(context: Context, configs: List<KitModuleConfig>) {
+        val json = KitModuleConfig.listToJson(configs)
+        val localPrefs = context.getSharedPreferences(SharedConstants.PREFS_GROUP, Context.MODE_PRIVATE)
+        localPrefs.edit().putString(SharedConstants.KEY_KIT_MODULES_JSON, json).apply()
+
+        val service = xposedService ?: return
+        try {
+            val remotePrefs = service.getRemotePreferences(SharedConstants.PREFS_GROUP)
+            remotePrefs.edit().putString(SharedConstants.KEY_KIT_MODULES_JSON, json).apply()
+            Log.i(TAG, "Synced ${configs.size} kit module(s) to remote preferences")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to write kit modules to remote preferences", t)
+        }
+    }
+
     private fun parseStringSetJson(json: String?): Set<String> {
         if (json.isNullOrBlank()) return emptySet()
         return try {
@@ -187,6 +209,7 @@ object XposedServiceBridge {
         saveEnhancedCardsCache(context, loadLocalEnhancedCardsCache(context))
         saveRequireFpWhenLocked(context, loadRequireFpWhenLocked(context))
         saveForcedFpServices(context, loadForcedFpServices(context))
+        saveKitModules(context, loadLocalKitModules(context))
         RemoteCoverStore.pushAllLocalCoversToRemote(context, xposedService)
     }
 }

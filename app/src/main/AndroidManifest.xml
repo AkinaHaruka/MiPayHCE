@@ -10,6 +10,9 @@
         <intent>
             <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="com.akinachan.mipayhce.kit.ACTION_MODULE_SERVICE" />
+        </intent>
         <package android:name="com.miui.tsmclient" />
         <package android:name="com.android.nfc" />
     </queries>
