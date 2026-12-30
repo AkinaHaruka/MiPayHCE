@@ -99,6 +99,14 @@ dependencies {
 - 两者都不声明时，用户可以在「模块」页自由勾选任意 HCE 服务。
 - 作用域条目支持精确服务名（`pkg/.MyHceService` 或 `pkg/pkg.MyHceService`），也支持裸包名（`pkg`，匹配该包下全部 HCE 服务）。
 
+### 单 APK 声明多个模块
+
+MiPayHCE 通过 `PackageManager.queryIntentServices()` 扫描模块，按 `Service` 组件（`packageName/serviceClassName`）而不是按包名区分条目。同一个 APK 可以在 `AndroidManifest.xml` 中声明多个继承 `MiPayHCEKitService` 的 `<service>`，只要每个 `<service>` 各自声明 `com.akinachan.mipayhce.kit.ACTION_MODULE_SERVICE` 以及自身的 `version`、`name`、`description` 和作用域 meta-data，就会在「模块」页显示为多个独立模块。
+
+宿主侧按组件分别保存启用开关与作用域配置，`com.android.nfc` 也会为每个已启用的 `<service>` 单独调用 `bindService()`，分配各自的 `IMiPayHCEKitHost` 会话和事件派发队列，启停与余额覆盖互不影响。
+
+同一个 APK 内的多个 `MiPayHCEKitService` 默认运行在同一进程并共享应用数据目录。SDK 基类会为每个 Service 实例分别持有 `kitHost` 和回调队列；如果你的应用还维护进程内缓存或本地存储（例如 `SharedPreferences`），应按模块分开保存，避免不同模块互相读写配置。
+
 ## 3. 卡片 ID 规则（`MiPayHCEKitCardId`）
 
 事件回调和宿主接口复用 MiPayHCE 现有的合成 AID 作为全局唯一 `cardId`：
@@ -244,7 +252,7 @@ class MyKitModuleService : MiPayHCEKitService() {
 
 ## 7. 约束与注意事项
 
-- 同一 APK 可以同时声明 Extended HCE（`ContentProvider` + `HostApduService`）和 MiPayHCEKit（`MiPayHCEKitService`），两者扫描与生命周期互不干扰。
+- 同一 APK 可以同时声明 Extended HCE（`ContentProvider` + `HostApduService`）和多个 MiPayHCEKit（`MiPayHCEKitService`），各组件的扫描与生命周期互不干扰。
 - MiPayHCE 不持久化余额和交易状态。模块需要自己保存业务数据，并在 `onModuleLoaded` 或 `onCardSelected` 时主动调用 `updateCardBalance` 恢复显示。
 - 宿主在每次能力调用时都会校验 `Binder.getCallingUid()` 以及最新生效的作用域配置。用户在「模块」页缩小作用域或关闭模块后，旧会话的 `IMiPayHCEKitHost` 授权会立刻失效。
 - `onModuleLoaded` 之后模块进程如果被系统回收，`com.android.nfc` 会按退避间隔（1s、2s、4s、8s、15s、30s）自动重连。

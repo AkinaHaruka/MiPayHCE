@@ -99,6 +99,14 @@ Export a `<service>` extending `MiPayHCEKitService` with the `com.akinachan.mipa
 - Omitting both allows free selection of any HCE service on the Modules tab.
 - Scope entries accept either an exact service (`pkg/.MyHceService` or `pkg/pkg.MyHceService`) or a bare package name (`pkg`, matching every HCE service in that package).
 
+### Declaring multiple modules in one APK
+
+MiPayHCE discovers modules with `PackageManager.queryIntentServices()` and identifies them by `Service` component (`packageName/serviceClassName`) rather than by package name. A single APK can declare multiple `<service>` entries subclassing `MiPayHCEKitService` in `AndroidManifest.xml`. As long as each `<service>` declares `com.akinachan.mipayhce.kit.ACTION_MODULE_SERVICE` with its own `version`, `name`, `description`, and scope meta-data, MiPayHCE lists them as separate modules on the Modules tab.
+
+The host stores the enabled flag and scope per service component. `com.android.nfc` binds each enabled `<service>` separately with `bindService()`, with its own `IMiPayHCEKitHost` session and event dispatcher queue, so their lifecycles and balance overlays stay independent.
+
+By default, multiple `MiPayHCEKitService` components in the same APK share one process and app data directory. The SDK base class keeps `kitHost` and the callback queue per service instance, while any in-process caches or local storage (such as `SharedPreferences`) you add should be separated per module so they do not overwrite each other's settings.
+
 ## 3. Card ID format (`MiPayHCEKitCardId`)
 
 Callbacks and host APIs reuse MiPayHCE's `syntheticAid` as the unique `cardId`:
@@ -244,7 +252,7 @@ class MyKitModuleService : MiPayHCEKitService() {
 
 ## 7. Notes and constraints
 
-- One APK can declare both Extended HCE (`ContentProvider` + `HostApduService`) and a `MiPayHCEKitService`; scanning and lifecycles are independent.
+- One APK can declare Extended HCE (`ContentProvider` + `HostApduService`) alongside one or more `MiPayHCEKitService` components; scanning and lifecycles are independent per component.
 - MiPayHCE does not persist balances or transaction state. Keep state in your own app and call `updateCardBalance` in `onModuleLoaded` or `onCardSelected`.
 - Every host call re-checks `Binder.getCallingUid()` and the live scope config. Narrowing a module's scope or disabling it takes effect immediately and invalidates the old `IMiPayHCEKitHost` session.
 - If the module process dies while enabled, `com.android.nfc` retries binding with backoff delays of 1s, 2s, 4s, 8s, 15s, and 30s.
