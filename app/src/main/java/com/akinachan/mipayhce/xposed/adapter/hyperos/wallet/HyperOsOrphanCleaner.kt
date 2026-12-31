@@ -3,57 +3,50 @@ package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 import android.content.Context
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
+import com.akinachan.mipayhce.xposed.common.dexkit.ReflectionMatcher
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import io.github.libxposed.api.XposedModule
 
 internal class HyperOsOrphanCleaner(
-    private val module: XposedModule,
-    private val symbols: HyperOsSymbols
+    private val module: XposedModule
 ) {
     fun cleanup(
         classLoader: ClassLoader,
         context: Context,
+        schema: HyperOsWalletSchema,
         listener: WalletEventListener,
         isDeleted: (String) -> Boolean,
         isDisabledOrDeleted: (String) -> Boolean
     ) {
-        gcGeofences(classLoader, context, isDeleted)
+        gcGeofences(context, schema.orphan, isDeleted)
         gcCustomTimeRules(classLoader, context, isDeleted)
-        gcActiveAndDefaultState(classLoader, context, listener, isDisabledOrDeleted)
+        gcActiveAndDefaultState(context, schema.orphan, schema.daemon, listener, isDisabledOrDeleted)
     }
 
     private fun gcGeofences(
-        classLoader: ClassLoader,
         context: Context,
+        orphan: HyperOsWalletSchema.OrphanSymbols,
         isDeleted: (String) -> Boolean
     ) {
+        val loadMethod = orphan.fenceMapLoad ?: return
+        val mapField = orphan.fenceMapField ?: return
+        val geoGetInstance = orphan.geofencingClientGetInstance ?: return
+        val geoRemoveByAid = orphan.geofencingClientRemoveByAid ?: return
+
         try {
-            val fenceMapClass = classLoader.loadClass("com.miui.tsmclient.geofence.b")
-            val loadMethod = fenceMapClass.getDeclaredMethod("k", Context::class.java)
-                .apply { isAccessible = true }
             val fenceMapObj = loadMethod.invoke(null, context) ?: return
-
-            val mapField = fenceMapClass.declaredFields.firstOrNull { f ->
-                f.name in symbols.geofenceMapFields || Map::class.java.isAssignableFrom(f.type)
-            }?.apply { isAccessible = true } ?: return
-
-            val rawMap = mapField.get(fenceMapObj) as? Map<*, *> ?: return
+            val rawMap = ReflectionMatcher.getFieldValue(fenceMapObj, mapField) as? Map<*, *> ?: return
             val deletedAids = rawMap.keys
                 .mapNotNull { it as? String }
                 .filter(isDeleted)
             if (deletedAids.isEmpty()) return
 
-            val geoManagerClass = classLoader.loadClass("com.miui.tsmclient.geofence.g")
-            val geoManager = geoManagerClass.getDeclaredMethod("p").apply { isAccessible = true }.invoke(null)
-                ?: return
-            val removeByAid = geoManagerClass.getDeclaredMethod("i", String::class.java)
-                .apply { isAccessible = true }
-
+            val geoManager = geoGetInstance.invoke(null) ?: return
             for (aid in deletedAids) {
                 try {
-                    removeByAid.invoke(geoManager, aid)
+                    geoRemoveByAid.invoke(geoManager, aid)
                     module.log(Log.INFO, MiPayHceModule.TAG, "GC geofences for deleted HCE card: $aid")
                 } catch (t: Throwable) {
                     module.log(Log.WARN, MiPayHceModule.TAG, "Failed to GC geofences for $aid", t)
@@ -98,88 +91,90 @@ internal class HyperOsOrphanCleaner(
     }
 
     private fun gcActiveAndDefaultState(
-        classLoader: ClassLoader,
         context: Context,
+        orphan: HyperOsWalletSchema.OrphanSymbols,
+        daemon: HyperOsWalletSchema.DaemonSymbols,
         listener: WalletEventListener,
         isDisabledOrDeleted: (String) -> Boolean
     ) {
         var needInitSeCards = false
+
         try {
-            val prefClass = classLoader.loadClass(symbols.prefUtilClass)
-            val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
-
-            val getRfData = prefClass.getDeclaredMethod("h", Context::class.java, Boolean::class.javaPrimitiveType)
-                .apply { isAccessible = true }
-            val rfData = getRfData.invoke(null, context, false)
-            val defaultAid = rfData?.javaClass?.getDeclaredMethod("getAid")
-                ?.apply { isAccessible = true }
-                ?.invoke(rfData) as? String
-
-            if (defaultAid != null && isDisabledOrDeleted(defaultAid)) {
-                val saveRfData = prefClass.getDeclaredMethod(
-                    "v",
-                    Context::class.java,
-                    cardInfoClass,
-                    Boolean::class.javaPrimitiveType
-                ).apply { isAccessible = true }
-                saveRfData.invoke(null, context, null, false)
-                module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared default RF card pref: $defaultAid")
-                needInitSeCards = true
+            val getRfData = orphan.prefGetRfData
+            val saveRfData = orphan.prefSaveRfData
+            if (getRfData != null && saveRfData != null) {
+                val rfData = getRfData.invoke(null, context, false)
+                val defaultAid = rfData?.let {
+                    ReflectionMatcher.findMethodByName(it.javaClass, "getAid")
+                        ?.invoke(it) as? String
+                }
+                if (defaultAid != null && isDisabledOrDeleted(defaultAid)) {
+                    saveRfData.invoke(null, context, null, false)
+                    module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared default RF card pref: $defaultAid")
+                    needInitSeCards = true
+                }
             }
 
-            val getString = prefClass.getDeclaredMethod(
-                "j",
-                Context::class.java,
-                String::class.java,
-                String::class.java
-            ).apply { isAccessible = true }
-            val quickAid = getString.invoke(null, context, "key_rf_intelligent_quick_card_aid", null) as? String
-            if (quickAid != null && isDisabledOrDeleted(quickAid)) {
-                val removeKey = prefClass.getDeclaredMethod("t", Context::class.java, String::class.java)
-                    .apply { isAccessible = true }
-                removeKey.invoke(null, context, "key_rf_intelligent_quick_card_aid")
-                module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared quick pick card pref: $quickAid")
-                needInitSeCards = true
+            val getString = orphan.prefGetString
+            val removeKey = orphan.prefRemoveKey
+            if (getString != null && removeKey != null) {
+                val quickAid = getString.invoke(
+                    null,
+                    context,
+                    "key_rf_intelligent_quick_card_aid",
+                    null
+                ) as? String
+                if (quickAid != null && isDisabledOrDeleted(quickAid)) {
+                    removeKey.invoke(null, context, "key_rf_intelligent_quick_card_aid")
+                    module.log(Log.INFO, MiPayHceModule.TAG, "GC cleared quick pick card pref: $quickAid")
+                    needInitSeCards = true
+                }
             }
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "Default card pref GC skipped", t)
         }
 
         try {
-            val recordClass = classLoader.loadClass("com.miui.tsmclient.service.InternalDaemonService\$a")
-            val record = recordClass.getDeclaredMethod("f", Context::class.java)
-                .apply { isAccessible = true }
-                .invoke(null, context)
-            val activeAid = record?.let {
-                recordClass.getDeclaredMethod("d").apply { isAccessible = true }.invoke(it) as? String
-            }
-            if (activeAid != null && isDisabledOrDeleted(activeAid)) {
-                recordClass.getDeclaredMethod("c").apply { isAccessible = true }.invoke(record)
-                listener.onCardDeactivated(context, activeAid, ActivationMode.PERSISTENT)
-                module.log(
-                    Log.INFO,
-                    MiPayHceModule.TAG,
-                    "GC cleared ActivateRecord & released default HCE routing: $activeAid"
-                )
-                needInitSeCards = true
+            val getInstance = daemon.activateRecordGetInstance
+            val getAid = daemon.activateRecordGetAid
+            val clear = daemon.activateRecordClear
+            if (getInstance != null && getAid != null && clear != null) {
+                val record = getInstance.invoke(null, context)
+                val activeAid = record?.let { getAid.invoke(it) as? String }
+                if (activeAid != null && isDisabledOrDeleted(activeAid)) {
+                    clear.invoke(record)
+                    listener.onCardDeactivated(context, activeAid, ActivationMode.PERSISTENT)
+                    module.log(
+                        Log.INFO,
+                        MiPayHceModule.TAG,
+                        "GC cleared ActivateRecord & released default HCE routing: $activeAid"
+                    )
+                    needInitSeCards = true
+                }
             }
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "ActivateRecord GC skipped", t)
         }
 
         if (needInitSeCards) {
-            try {
-                val daemonClass = classLoader.loadClass("com.miui.tsmclient.service.DaemonService")
-                val initMethod = daemonClass.getDeclaredMethod("i", Context::class.java)
-                    .apply { isAccessible = true }
-                initMethod.invoke(null, context)
-                module.log(
-                    Log.INFO,
-                    MiPayHceModule.TAG,
-                    "GC triggered INIT_SE_CARDS after HCE card removal/disable"
-                )
-            } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "GC failed to trigger INIT_SE_CARDS", t)
+            val initMethod = daemon.daemonServiceInitSeCards
+            if (initMethod != null) {
+                try {
+                    if (initMethod.parameterCount == 2) {
+                        initMethod.invoke(null, context, null)
+                    } else {
+                        initMethod.invoke(null, context)
+                    }
+                    module.log(
+                        Log.INFO,
+                        MiPayHceModule.TAG,
+                        "GC triggered INIT_SE_CARDS after HCE card removal/disable"
+                    )
+                } catch (t: Throwable) {
+                    module.log(Log.WARN, MiPayHceModule.TAG, "GC failed to trigger INIT_SE_CARDS", t)
+                }
+            } else {
+                module.log(Log.WARN, MiPayHceModule.TAG, "GC skipped INIT_SE_CARDS: DaemonService method not resolved")
             }
         }
     }

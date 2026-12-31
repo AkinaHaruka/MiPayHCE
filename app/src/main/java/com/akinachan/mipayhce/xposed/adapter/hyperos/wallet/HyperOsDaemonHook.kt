@@ -6,79 +6,50 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.util.Log
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.common.dexkit.ReflectionMatcher
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
-import java.lang.reflect.Method
 
 internal class HyperOsDaemonHook(
-    private val module: XposedModule,
-    private val symbols: HyperOsSymbols
+    private val module: XposedModule
 ) {
-    private var activateRecordGetInstance: Method? = null
-    private var activateRecordGetAid: Method? = null
-    private var activateRecordSave: Method? = null
-    private var activateRecordClear: Method? = null
-    private var deactivateCurrentMethod: Method? = null
     private val lastActivatedAidInSync = ThreadLocal<String?>()
 
-    fun install(classLoader: ClassLoader, listener: WalletEventListener) {
-        resolveActivateRecordMethods(classLoader)
-        hookInternalDaemonBinder(classLoader, listener)
-        hookNfcEventMonitorService(classLoader, listener)
+    fun install(
+        classLoader: ClassLoader,
+        daemon: HyperOsWalletSchema.DaemonSymbols,
+        listener: WalletEventListener
+    ) {
+        hookInternalDaemonBinder(classLoader, daemon, listener)
+        hookNfcEventMonitorService(daemon, listener)
     }
 
-    private fun resolveActivateRecordMethods(classLoader: ClassLoader) {
-        try {
-            val recordClass = classLoader.loadClass("com.miui.tsmclient.service.InternalDaemonService\$a")
-            activateRecordGetInstance = recordClass.getDeclaredMethod("f", Context::class.java)
-                .apply { isAccessible = true }
-            activateRecordGetAid = recordClass.getDeclaredMethod("d")
-                .apply { isAccessible = true }
-            activateRecordSave = recordClass.getDeclaredMethod(
-                "h",
-                String::class.java,
-                String::class.java,
-                Long::class.javaPrimitiveType
-            ).apply { isAccessible = true }
-            activateRecordClear = recordClass.getDeclaredMethod("c")
-                .apply { isAccessible = true }
-        } catch (t: Throwable) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to resolve InternalDaemonService\$a", t)
+    private fun hookInternalDaemonBinder(
+        classLoader: ClassLoader,
+        daemon: HyperOsWalletSchema.DaemonSymbols,
+        listener: WalletEventListener
+    ) {
+        val cardInfoClass = ReflectionMatcher.loadClassOrNull(classLoader, CLASS_CARD_INFO)
+        if (cardInfoClass == null) {
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to load CardInfo for daemon hooks")
+            return
         }
-    }
 
-    private fun hookInternalDaemonBinder(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val binderClass = classLoader.loadClass("com.miui.tsmclient.service.InternalDaemonService\$b")
-            val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
-
-            deactivateCurrentMethod = try {
-                binderClass.getDeclaredMethod("k4", Context::class.java, Boolean::class.javaPrimitiveType)
-                    .apply { isAccessible = true }
-            } catch (_: NoSuchMethodException) {
-                null
-            }
-
-            // e4(CardInfo, long, boolean) - private activateCard
+        // Private activateCard(CardInfo, long, boolean)
+        daemon.daemonActivateCard?.let { activateCard ->
             try {
-                val e4 = binderClass.getDeclaredMethod(
-                    "e4",
-                    cardInfoClass,
-                    Long::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType
-                )
-                module.hook(e4).intercept { chain ->
+                module.hook(activateCard).intercept { chain ->
                     val cardInfo = chain.getArg(0) ?: return@intercept chain.proceed()
                     val time = (chain.getArg(1) as? Long) ?: System.currentTimeMillis()
                     val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
-                    val ctx = getBinderContext(chain.thisObject)
+                    val ctx = getBinderContext(chain.thisObject, daemon)
 
                     if (aid != null && listener.isVirtualCard(aid)) {
-                        return@intercept activateSyntheticCard(ctx, listener, aid, time)
+                        return@intercept activateSyntheticCard(ctx, daemon, listener, aid, time)
                     }
 
                     if (ctx != null) {
@@ -87,16 +58,16 @@ internal class HyperOsDaemonHook(
                     chain.proceed()
                 }
             } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook InternalDaemonService\$b.e4", t)
+                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook daemon activateCard", t)
             }
+        } ?: module.log(Log.WARN, MiPayHceModule.TAG, "Daemon activateCard(CardInfo, long, boolean) not resolved")
 
-            // AIDL CARD_ACTIVATE (h3 on HyperOS 3, o3 on HyperOS 4)
-            val activateMethodName = symbols.daemonActivateIntentMethod
+        // AIDL CARD_ACTIVATE(Intent)
+        daemon.daemonActivateIntent?.let { activateIntent ->
             try {
-                val activateIntentMethod = binderClass.getDeclaredMethod(activateMethodName, Intent::class.java)
-                module.hook(activateIntentMethod).intercept { chain ->
+                module.hook(activateIntent).intercept { chain ->
                     val intent = chain.getArg(0) as? Intent ?: return@intercept chain.proceed()
-                    val ctx = getBinderContext(chain.thisObject)
+                    val ctx = getBinderContext(chain.thisObject, daemon)
                     intent.setExtrasClassLoader(cardInfoClass.classLoader)
                     val extras = intent.extras ?: Bundle()
                     @Suppress("DEPRECATION")
@@ -106,10 +77,10 @@ internal class HyperOsDaemonHook(
                     val time = extras.getLong("extra_time", System.currentTimeMillis())
 
                     if (aid != null && listener.isVirtualCard(aid)) {
-                        val prevAid = getActiveRecordAid(ctx)
+                        val prevAid = getActiveRecordAid(ctx, daemon)
                         if (!prevAid.isNullOrEmpty() && !listener.isVirtualCard(prevAid) && ctx != null) {
                             try {
-                                deactivateCurrentMethod?.invoke(chain.thisObject, ctx, false)
+                                daemon.daemonDeactivateCurrent?.invoke(chain.thisObject, ctx, false)
                             } catch (t: Throwable) {
                                 module.log(
                                     Log.WARN,
@@ -119,7 +90,7 @@ internal class HyperOsDaemonHook(
                                 )
                             }
                         }
-                        return@intercept activateSyntheticCard(ctx, listener, aid, time)
+                        return@intercept activateSyntheticCard(ctx, daemon, listener, aid, time)
                     }
 
                     if (ctx != null) {
@@ -128,24 +99,19 @@ internal class HyperOsDaemonHook(
                     chain.proceed()
                 }
             } catch (t: Throwable) {
-                module.log(
-                    Log.WARN,
-                    MiPayHceModule.TAG,
-                    "Failed to hook InternalDaemonService\$b.$activateMethodName",
-                    t
-                )
+                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook daemon CARD_ACTIVATE", t)
             }
+        } ?: module.log(Log.WARN, MiPayHceModule.TAG, "Daemon CARD_ACTIVATE(Intent) not resolved")
 
-            // AIDL INIT_SE_CARDS (A3 on HyperOS 3, G3 on HyperOS 4)
-            val initSeCardsMethodName = symbols.daemonInitSeCardsMethod
+        // AIDL INIT_SE_CARDS(Intent)
+        daemon.daemonInitSeCards?.let { initSeCards ->
             try {
-                val initSeCardsMethod = binderClass.getDeclaredMethod(initSeCardsMethodName, Intent::class.java)
-                module.hook(initSeCardsMethod).intercept { chain ->
+                module.hook(initSeCards).intercept { chain ->
                     lastActivatedAidInSync.set(null)
                     try {
                         val result = chain.proceed()
-                        val ctx = getBinderContext(chain.thisObject) ?: return@intercept result
-                        val activeAid = getActiveRecordAid(ctx)
+                        val ctx = getBinderContext(chain.thisObject, daemon) ?: return@intercept result
+                        val activeAid = getActiveRecordAid(ctx, daemon)
                         val alreadyActivated = activeAid != null && lastActivatedAidInSync.get() == activeAid
                         listener.onSystemStateSynced(ctx, activeAid, alreadyActivated)
                         result
@@ -154,71 +120,76 @@ internal class HyperOsDaemonHook(
                     }
                 }
             } catch (t: Throwable) {
-                module.log(
-                    Log.WARN,
-                    MiPayHceModule.TAG,
-                    "Failed to hook InternalDaemonService\$b.$initSeCardsMethodName",
-                    t
-                )
+                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook daemon INIT_SE_CARDS", t)
             }
+        } ?: module.log(Log.WARN, MiPayHceModule.TAG, "Daemon INIT_SE_CARDS(Intent) not resolved")
 
-            // k4(Context, boolean) - deactivate current card
-            deactivateCurrentMethod?.let { k4 ->
-                module.hook(k4).intercept { chain ->
+        // Deactivate current card(Context, boolean)
+        daemon.daemonDeactivateCurrent?.let { deactivateCurrent ->
+            try {
+                module.hook(deactivateCurrent).intercept { chain ->
                     val ctx = chain.getArg(0) as? Context ?: return@intercept chain.proceed()
-                    val activeAid = getActiveRecordAid(ctx)
+                    val activeAid = getActiveRecordAid(ctx, daemon)
                     if (activeAid != null && listener.isVirtualCard(activeAid)) {
                         listener.onCardDeactivated(ctx, activeAid, ActivationMode.PERSISTENT)
-                        clearActiveRecord(ctx)
+                        clearActiveRecord(ctx, daemon)
                         return@intercept true
                     }
                     chain.proceed()
                 }
+            } catch (t: Throwable) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook daemon deactivateCurrent", t)
             }
+        } ?: module.log(Log.WARN, MiPayHceModule.TAG, "Daemon deactivateCurrent(Context, boolean) not resolved")
 
-            // j4(Context, String) - deactivate specific AID
+        // Deactivate specific AID(Context, String)
+        daemon.daemonDeactivateByAid?.let { deactivateByAid ->
             try {
-                val j4 = binderClass.getDeclaredMethod("j4", Context::class.java, String::class.java)
-                module.hook(j4).intercept { chain ->
+                module.hook(deactivateByAid).intercept { chain ->
                     val ctx = chain.getArg(0) as? Context ?: return@intercept chain.proceed()
                     val aid = chain.getArg(1) as? String
                     if (aid != null && listener.isVirtualCard(aid)) {
                         listener.onCardDeactivated(ctx, aid, ActivationMode.PERSISTENT)
-                        if (getActiveRecordAid(ctx) == aid) {
-                            clearActiveRecord(ctx)
+                        if (getActiveRecordAid(ctx, daemon) == aid) {
+                            clearActiveRecord(ctx, daemon)
                         }
                         return@intercept true
                     }
                     chain.proceed()
                 }
             } catch (t: Throwable) {
-                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook InternalDaemonService\$b.j4", t)
+                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook daemon deactivateByAid", t)
             }
+        } ?: module.log(Log.WARN, MiPayHceModule.TAG, "Daemon deactivateByAid(Context, String) not resolved")
 
-            module.log(Log.INFO, MiPayHceModule.TAG, "Installed InternalDaemonService hooks")
-        } catch (t: Throwable) {
-            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook InternalDaemonService\$b", t)
-        }
+        module.log(Log.INFO, MiPayHceModule.TAG, "Installed InternalDaemonService hooks")
     }
 
-    private fun hookNfcEventMonitorService(classLoader: ClassLoader, listener: WalletEventListener) {
+    private fun hookNfcEventMonitorService(
+        daemon: HyperOsWalletSchema.DaemonSymbols,
+        listener: WalletEventListener
+    ) {
+        val method = daemon.nfcEventMonitorHasCard
+        if (method == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "NfcEventMonitorService hasCard() not resolved")
+            return
+        }
         try {
-            val cls = classLoader.loadClass("com.miui.tsmclient.service.NfcEventMonitorService")
-            val method = cls.getDeclaredMethod("q")
             module.hook(method).intercept { chain ->
                 if (listener.hasVirtualCards()) {
                     return@intercept true
                 }
                 chain.proceed()
             }
-            module.log(Log.INFO, MiPayHceModule.TAG, "Installed NfcEventMonitorService.q() hook")
+            module.log(Log.INFO, MiPayHceModule.TAG, "Installed NfcEventMonitorService hasCard hook")
         } catch (t: Throwable) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook NfcEventMonitorService.q()", t)
+            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to hook NfcEventMonitorService hasCard", t)
         }
     }
 
     private fun activateSyntheticCard(
         ctx: Context?,
+        daemon: HyperOsWalletSchema.DaemonSymbols,
         listener: WalletEventListener,
         aid: String,
         timeMs: Long
@@ -226,65 +197,71 @@ internal class HyperOsDaemonHook(
         val ok = listener.onCardActivated(ctx, aid, ActivationMode.PERSISTENT)
         if (ok && ctx != null) {
             lastActivatedAidInSync.set(aid)
-            saveActiveRecord(ctx, aid, timeMs)
+            saveActiveRecord(ctx, daemon, aid, timeMs)
         }
         return ok
     }
 
-    private fun getBinderContext(binder: Any?): Context? {
+    private fun getBinderContext(binder: Any?, daemon: HyperOsWalletSchema.DaemonSymbols): Context? {
         if (binder == null) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "InternalDaemonService\$b binder is null")
+            module.log(Log.WARN, MiPayHceModule.TAG, "InternalDaemonService binder is null")
             return null
         }
-        var ref: WeakReference<*>? = null
-        for (fieldName in symbols.daemonBinderContextFields) {
-            ref = ReflectUtils.getField(binder, fieldName) as? WeakReference<*>
-            if (ref != null) break
-        }
-        if (ref == null) {
-            ref = try {
-                binder.javaClass.declaredFields
-                    .firstOrNull { WeakReference::class.java.isAssignableFrom(it.type) }
-                    ?.let { f ->
-                        f.isAccessible = true
-                        f.get(binder) as? WeakReference<*>
-                    }
-            } catch (_: Throwable) {
-                null
-            }
-        }
+        val ref = daemon.daemonBinderContextField?.let {
+            ReflectionMatcher.getFieldValue(binder, it) as? WeakReference<*>
+        } ?: ReflectionMatcher.getFieldValueByType(
+            binder,
+            WeakReference::class.java,
+            includeSuperclasses = false
+        ) as? WeakReference<*>
+
         val ctx = ref?.get() as? Context
         if (ctx == null) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to resolve Context from InternalDaemonService\$b")
+            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to resolve Context from InternalDaemonService binder")
         }
         return ctx
     }
 
-    private fun getActiveRecordAid(context: Context?): String? {
+    private fun getActiveRecordAid(context: Context?, daemon: HyperOsWalletSchema.DaemonSymbols): String? {
         if (context == null) return null
+        val getInstance = daemon.activateRecordGetInstance ?: return null
+        val getAid = daemon.activateRecordGetAid ?: return null
         return try {
-            val record = activateRecordGetInstance?.invoke(null, context) ?: return null
-            activateRecordGetAid?.invoke(record) as? String
+            val record = getInstance.invoke(null, context) ?: return null
+            getAid.invoke(record) as? String
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun saveActiveRecord(context: Context, aid: String, timeMs: Long) {
+    private fun saveActiveRecord(
+        context: Context,
+        daemon: HyperOsWalletSchema.DaemonSymbols,
+        aid: String,
+        timeMs: Long
+    ) {
+        val getInstance = daemon.activateRecordGetInstance ?: return
+        val save = daemon.activateRecordSave ?: return
         try {
-            val record = activateRecordGetInstance?.invoke(null, context) ?: return
-            activateRecordSave?.invoke(record, aid, HyperOsSyntheticCardFactory.CARD_TYPE_MIFARE, timeMs)
+            val record = getInstance.invoke(null, context) ?: return
+            save.invoke(record, aid, HyperOsSyntheticCardFactory.CARD_TYPE_MIFARE, timeMs)
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "Failed to save ActivateRecord for $aid", t)
         }
     }
 
-    private fun clearActiveRecord(context: Context) {
+    private fun clearActiveRecord(context: Context, daemon: HyperOsWalletSchema.DaemonSymbols) {
+        val getInstance = daemon.activateRecordGetInstance ?: return
+        val clear = daemon.activateRecordClear ?: return
         try {
-            val record = activateRecordGetInstance?.invoke(null, context) ?: return
-            activateRecordClear?.invoke(record)
+            val record = getInstance.invoke(null, context) ?: return
+            clear.invoke(record)
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "Failed to clear ActivateRecord", t)
         }
+    }
+
+    companion object {
+        private const val CLASS_CARD_INFO = "com.miui.tsmclient.entity.CardInfo"
     }
 }

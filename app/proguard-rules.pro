@@ -10,3 +10,11 @@
     native <methods>;
 }
 -keep class io.github.libxposed.service.** { *; }
+
+# DexKit JNI bindings and FlatBuffers bridge classes
+-keep class org.luckypray.dexkit.** { *; }
+-keepclasseswithmembers,includedescriptorclasses class org.luckypray.dexkit.** {
+    native <methods>;
+}
+-keep class com.google.flatbuffers.** { *; }
+-dontwarn org.luckypray.dexkit.**

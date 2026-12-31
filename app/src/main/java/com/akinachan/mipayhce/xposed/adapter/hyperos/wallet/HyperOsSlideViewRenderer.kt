@@ -13,7 +13,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
-import com.akinachan.mipayhce.xposed.common.ReflectUtils
 
 internal class HyperOsSlideViewRenderer {
 
@@ -34,10 +33,7 @@ internal class HyperOsSlideViewRenderer {
         view.foreground = null
 
         findByName("card_title_group")?.visibility = View.VISIBLE
-        val titleView = (findByName("card_title") as? TextView)
-            ?: (ReflectUtils.getField(view, "m") as? TextView)
-            ?: (ReflectUtils.getField(view, "f14840m") as? TextView)
-            ?: (ReflectUtils.getField(view, "f14998m") as? TextView)
+        val titleView = findByName("card_title") as? TextView
         titleView?.apply {
             text = cardName
             setTextColor(Color.WHITE)
@@ -45,11 +41,7 @@ internal class HyperOsSlideViewRenderer {
             visibility = View.VISIBLE
         }
 
-        val numView = (findByName("card_num") as? TextView)
-            ?: (ReflectUtils.getField(view, "o") as? TextView)
-            ?: (ReflectUtils.getField(view, "f14842o") as? TextView)
-            ?: (ReflectUtils.getField(view, "f15000o") as? TextView)
-        numView?.visibility = View.GONE
+        (findByName("card_num") as? TextView)?.visibility = View.GONE
         (findByName("card_num_right") as? TextView)?.visibility = View.GONE
         (findByName("card_model_name") as? TextView)?.visibility = View.GONE
         (findByName("card_logo") as? ImageView)?.visibility = View.GONE

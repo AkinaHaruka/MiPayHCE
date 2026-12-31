@@ -68,6 +68,9 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
 
+    // DexKit (dynamic runtime DEX analysis for obfuscated symbol resolution)
+    implementation("org.luckypray:dexkit:2.3.1")
+
     // Core & Lifecycle
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.1")

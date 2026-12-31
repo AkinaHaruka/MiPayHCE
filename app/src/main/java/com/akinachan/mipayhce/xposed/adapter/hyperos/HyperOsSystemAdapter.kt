@@ -17,11 +17,10 @@ class HyperOsSystemAdapter : SystemAdapter {
 
     override val displayName: String
         get() {
-            val majorLabel = if (isHyperOs4OrHigher()) "4" else "3"
-            val versionLabel = readSystemProperty(PROP_HYPER_OS_VERSION)
+            val osVersion = readSystemProperty(PROP_HYPER_OS_VERSION)
                 .ifEmpty { readSystemProperty(PROP_MIUI_VERSION) }
                 .ifEmpty { "unknown" }
-            return "HyperOS $majorLabel ($versionLabel, SDK ${Build.VERSION.SDK_INT})"
+            return "HyperOS ($osVersion, SDK ${Build.VERSION.SDK_INT})"
         }
 
     override val nfcPackages: Set<String> = setOf(
@@ -34,36 +33,26 @@ class HyperOsSystemAdapter : SystemAdapter {
     )
 
     override fun matches(): Boolean {
-        return readSystemProperty(PROP_HYPER_OS_VERSION).isNotEmpty() ||
-            readSystemProperty(PROP_MIUI_VERSION).isNotEmpty()
+        val osVersionName = readSystemProperty(PROP_HYPER_OS_VERSION)
+        if (osVersionName.isNotEmpty()) return true
+
+        val osVersionCode = readSystemProperty(PROP_HYPER_OS_VERSION_CODE)
+        if (osVersionCode.isNotEmpty()) return true
+
+        val miuiVersionName = readSystemProperty(PROP_MIUI_VERSION)
+        return miuiVersionName.equals(HYPER_OS_MIUI_ALIAS, ignoreCase = true)
     }
 
     override fun createNfcPort(module: XposedModule): NfcInjectionPort = HyperOsNfcInjector(module)
 
     override fun createWalletPort(module: XposedModule): WalletInjectionPort =
-        HyperOsWalletInjector(module, resolveSymbols())
-
-    private fun resolveSymbols(): HyperOsSymbols {
-        return if (isHyperOs4OrHigher()) {
-            HyperOsSymbols.HYPER_OS_4
-        } else {
-            HyperOsSymbols.HYPER_OS_3
-        }
-    }
+        HyperOsWalletInjector(module)
 
     companion object {
         private const val PROP_HYPER_OS_VERSION = "ro.mi.os.version.name"
+        private const val PROP_HYPER_OS_VERSION_CODE = "ro.mi.os.version.code"
         private const val PROP_MIUI_VERSION = "ro.miui.ui.version.name"
-        private val OS_MAJOR_REGEX = Regex("^OS(\\d+)", RegexOption.IGNORE_CASE)
-
-        internal fun isHyperOs4OrHigher(): Boolean {
-            val osVersion = readSystemProperty(PROP_HYPER_OS_VERSION)
-            val major = OS_MAJOR_REGEX.find(osVersion)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            if (major != null) {
-                return major >= 4
-            }
-            return Build.VERSION.SDK_INT >= 37
-        }
+        private const val HYPER_OS_MIUI_ALIAS = "V816"
 
         private fun readSystemProperty(key: String): String {
             return try {
