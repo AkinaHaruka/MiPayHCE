@@ -1,12 +1,13 @@
 package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet.kit
 
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.core.port.BalanceOverlayData
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
@@ -14,15 +15,16 @@ import io.github.libxposed.api.XposedModule
 
 internal class HyperOsKitBalanceController(
     private val module: XposedModule,
-    private val symbols: HyperOsSymbols,
     private val reflect: HyperOsKitReflectHelper,
     private val appContextProvider: () -> Context?,
-    private val hostClassLoaderProvider: () -> ClassLoader?,
     private val activeFragmentProvider: () -> Any?
 ) {
-    fun install(classLoader: ClassLoader, listener: WalletEventListener) {
-        hookBalanceRendering(classLoader, listener)
-        hookRechargeButtonClick(classLoader, listener)
+    fun install(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
+        hookBalanceRendering(quickSwipe, listener)
+        hookRechargeButtonClick(quickSwipe, listener)
     }
 
     fun updateCardBalanceUi(
@@ -54,9 +56,10 @@ internal class HyperOsKitBalanceController(
         overlayLookup: (String) -> BalanceOverlayData?
     ) {
         val fragment = activeFragmentProvider() ?: return
+        val qs = reflect.schema.quickSwipe
 
         // Mirror overlay balance into matching CardInfo items in the stack list
-        val stackList = reflect.getFieldAny(fragment, symbols.stackListFields) as? List<*>
+        val stackList = reflect.getStackList(fragment)
         if (stackList != null) {
             for (item in stackList) {
                 val cardInfo = reflect.extractCardInfo(item) ?: continue
@@ -70,19 +73,20 @@ internal class HyperOsKitBalanceController(
         }
 
         if (!reflect.isFragmentViewReady(fragment)) return
-        if (reflect.getBooleanFieldAny(fragment, symbols.showingResultFields)) return
-        if (reflect.getBooleanFieldAny(fragment, symbols.payingFlagFields)) return
+        if (reflect.isShowingResult(fragment)) return
+        if (reflect.isPaying(fragment)) return
 
-        val cardStack = ReflectUtils.getField(fragment, symbols.cardStackViewField) ?: return
+        val cardStack = reflect.getCardStackView(fragment) ?: return
         if (reflect.isCardStackPoppedUp(cardStack)) return
 
-        val activeStackItem = ReflectUtils.getField(fragment, symbols.activeStackItemField) ?: return
+        val activeStackItem = reflect.getActiveStackItem(fragment) ?: return
         val activeCardInfo = reflect.extractCardInfo(activeStackItem) ?: return
         val activeAid = ReflectUtils.getField(activeCardInfo, "mAid") as? String ?: return
         if (!listener.isVirtualCard(activeAid)) return
         if (changedCardId != null && changedCardId != activeAid) return
 
-        val container = reflect.getFieldAny(fragment, symbols.balanceContainerFields) as? View ?: return
+        val container = reflect.findFragmentViewById(fragment, appContextProvider(), ID_BALANCE_CONTAINER)
+            ?: return
         val overlay = overlayLookup(activeAid)
         val wasVisible = container.visibility == View.VISIBLE
         val shouldBeVisible = overlay != null
@@ -91,21 +95,18 @@ internal class HyperOsKitBalanceController(
             // In-place update without re-triggering fade animation
             ReflectUtils.setField(activeCardInfo, "mCardBalance", reflect.clampIntFen(overlay!!.balanceFen))
             val ctx = reflect.resolveFragmentContext(fragment, appContextProvider()) ?: container.context
-            (reflect.getFieldAny(fragment, symbols.balanceTextFields) as? TextView)?.text =
+            (reflect.findFragmentViewById(fragment, ctx, ID_BALANCE_TEXT) as? TextView)?.text =
                 reflect.formatBalanceReminder(ctx, overlay.balanceFen)
             val isTiny = reflect.invokeIsFlipTinyScreen(fragment)
-            (reflect.getFieldAny(fragment, symbols.rechargeButtonFields) as? Button)?.visibility =
+            (reflect.findFragmentViewById(fragment, ctx, ID_RECHARGE_BUTTON) as? Button)?.visibility =
                 if (overlay.showRechargeButton && !isTiny) View.VISIBLE else View.GONE
         } else if (wasVisible != shouldBeVisible) {
             try {
-                reflect.findMethod(fragment.javaClass, symbols.updateBalanceMethod, java.lang.Boolean.TYPE)
-                    ?.invoke(fragment, true)
-                reflect.findMethod(fragment.javaClass, symbols.repositionFingerLayerMethod)
-                    ?.invoke(fragment)
-                val swipeResView = ReflectUtils.getField(fragment, symbols.swipeResourcesViewField) as? View
+                qs.updateBalance?.invoke(fragment, true)
+                qs.repositionFingerLayer?.invoke(fragment)
+                val swipeResView = reflect.findFragmentViewById(fragment, appContextProvider(), ID_SWIPE_RES_VIEW)
                 if (swipeResView != null && swipeResView.visibility == View.VISIBLE) {
-                    reflect.findMethod(fragment.javaClass, symbols.repositionSwipeResourcesMethod, View::class.java)
-                        ?.invoke(fragment, swipeResView)
+                    qs.repositionSwipeResources?.invoke(fragment, swipeResView)
                 }
             } catch (t: Throwable) {
                 module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: live balance layout refresh failed", t)
@@ -113,15 +114,12 @@ internal class HyperOsKitBalanceController(
         }
     }
 
-    private fun hookBalanceRendering(classLoader: ClassLoader, listener: WalletEventListener) {
+    private fun hookBalanceRendering(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
         try {
-            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
-
-            val updateBalance = reflect.findMethod(
-                fragmentClass,
-                symbols.updateBalanceMethod,
-                java.lang.Boolean.TYPE
-            )
+            val updateBalance = quickSwipe.updateBalance
             if (updateBalance != null) {
                 module.hook(updateBalance).intercept { chain ->
                     val show = (chain.getArg(0) as? Boolean) == true
@@ -129,9 +127,9 @@ internal class HyperOsKitBalanceController(
                         return@intercept chain.proceed()
                     }
                     val fragment = chain.thisObject ?: return@intercept chain.proceed()
-                    val stackItem = ReflectUtils.getField(fragment, symbols.activeStackItemField)
+                    val stackItem = reflect.getActiveStackItem(fragment)
                         ?: return@intercept chain.proceed()
-                    val cardStack = ReflectUtils.getField(fragment, symbols.cardStackViewField)
+                    val cardStack = reflect.getCardStackView(fragment)
                         ?: return@intercept chain.proceed()
                     if (reflect.isCardStackPoppedUp(cardStack)) {
                         return@intercept chain.proceed()
@@ -142,7 +140,7 @@ internal class HyperOsKitBalanceController(
                         return@intercept chain.proceed()
                     }
 
-                    val container = reflect.getFieldAny(fragment, symbols.balanceContainerFields) as? View
+                    val container = reflect.findFragmentViewById(fragment, appContextProvider(), ID_BALANCE_CONTAINER)
                         ?: return@intercept chain.proceed()
                     val overlay = listener.getBalanceOverlay(aid)
                     if (overlay == null) {
@@ -161,14 +159,10 @@ internal class HyperOsKitBalanceController(
                     null
                 }
             } else {
-                module.log(
-                    Log.WARN,
-                    MiPayHceModule.TAG,
-                    "TsmKit: missing ${symbols.switchCardFragmentClass}.${symbols.updateBalanceMethod}(boolean)"
-                )
+                module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: SwitchCardFragment updateBalance not resolved")
             }
 
-            val toggleFlipUi = reflect.findMethod(fragmentClass, symbols.toggleFlipUiMethod)
+            val toggleFlipUi = quickSwipe.toggleFlipUi
             if (toggleFlipUi != null) {
                 module.hook(toggleFlipUi).intercept { chain ->
                     val result = chain.proceed()
@@ -202,14 +196,14 @@ internal class HyperOsKitBalanceController(
 
         applyBalanceBlur(ctx, container)
 
-        (reflect.getFieldAny(fragment, symbols.balanceTextLayoutFields) as? View)?.visibility = View.VISIBLE
-        (reflect.getFieldAny(fragment, symbols.postPaidLayoutFields) as? View)?.visibility = View.GONE
-        (reflect.getFieldAny(fragment, symbols.balanceTipsFields) as? View)?.visibility = View.GONE
+        reflect.findFragmentViewById(fragment, ctx, ID_BALANCE_TEXT_LAYOUT)?.visibility = View.VISIBLE
+        reflect.findFragmentViewById(fragment, ctx, ID_POST_PAID_LAYOUT)?.visibility = View.GONE
+        reflect.findFragmentViewById(fragment, ctx, ID_BALANCE_TIPS)?.visibility = View.GONE
 
-        val balanceText = reflect.getFieldAny(fragment, symbols.balanceTextFields) as? TextView
+        val balanceText = reflect.findFragmentViewById(fragment, ctx, ID_BALANCE_TEXT) as? TextView
         balanceText?.text = reflect.formatBalanceReminder(ctx, overlay.balanceFen)
 
-        val rechargeButton = reflect.getFieldAny(fragment, symbols.rechargeButtonFields) as? Button
+        val rechargeButton = reflect.findFragmentViewById(fragment, ctx, ID_RECHARGE_BUTTON) as? Button
         if (rechargeButton != null) {
             val rechargeResId = reflect.resId(ctx, "recharge", "string")
             if (rechargeResId != 0) {
@@ -229,12 +223,13 @@ internal class HyperOsKitBalanceController(
     }
 
     private fun enforceSyntheticRechargeVisibility(fragment: Any, listener: WalletEventListener) {
-        val stackItem = ReflectUtils.getField(fragment, symbols.activeStackItemField) ?: return
+        val stackItem = reflect.getActiveStackItem(fragment) ?: return
         val cardInfo = reflect.extractCardInfo(stackItem) ?: return
         val aid = ReflectUtils.getField(cardInfo, "mAid") as? String ?: return
         if (!listener.isVirtualCard(aid)) return
 
-        val rechargeButton = reflect.getFieldAny(fragment, symbols.rechargeButtonFields) as? Button ?: return
+        val rechargeButton = reflect.findFragmentViewById(fragment, appContextProvider(), ID_RECHARGE_BUTTON)
+            as? Button ?: return
         val overlay = listener.getBalanceOverlay(aid)
         val isTiny = reflect.invokeIsFlipTinyScreen(fragment)
         rechargeButton.visibility = if (overlay != null && overlay.showRechargeButton && !isTiny) {
@@ -244,17 +239,23 @@ internal class HyperOsKitBalanceController(
         }
     }
 
-    private fun hookRechargeButtonClick(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
-            val listenerClass = classLoader.loadClass(symbols.rechargeClickListenerClass)
-            val onValidClick = reflect.findMethod(listenerClass, "b", View::class.java) ?: return
+    private fun hookRechargeButtonClick(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
+        val fragmentClass = quickSwipe.switchCardFragmentClass
+        val onValidClick = quickSwipe.rechargeOnValidClick
+        if (fragmentClass == null || onValidClick == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: recharge click listener not resolved; skipping")
+            return
+        }
 
+        try {
             module.hook(onValidClick).intercept { chain ->
                 val clickListener = chain.thisObject ?: return@intercept chain.proceed()
                 val fragment = reflect.resolveOuterFragment(clickListener, fragmentClass)
                     ?: return@intercept chain.proceed()
-                val stackItem = ReflectUtils.getField(fragment, symbols.activeStackItemField)
+                val stackItem = reflect.getActiveStackItem(fragment)
                     ?: return@intercept chain.proceed()
                 val cardInfo = reflect.extractCardInfo(stackItem) ?: return@intercept chain.proceed()
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
@@ -274,17 +275,11 @@ internal class HyperOsKitBalanceController(
     }
 
     private fun applyBalanceBlur(ctx: Context, container: View) {
-        val classLoader = hostClassLoaderProvider() ?: return
+        val qs = reflect.schema.quickSwipe
+        val getInstance = qs.blurManagerGetInstance ?: return
+        val apply = qs.blurManagerApply ?: return
         try {
-            val blurClass = classLoader.loadClass(symbols.blurManagerClass)
-            val getInstance = blurClass.getDeclaredMethod(symbols.blurManagerGetInstanceMethod)
-                .apply { isAccessible = true }
             val instance = getInstance.invoke(null) ?: return
-            val apply = blurClass.getDeclaredMethod(
-                symbols.blurManagerApplyMethod,
-                Context::class.java,
-                View::class.java
-            ).apply { isAccessible = true }
             apply.invoke(instance, ctx, container)
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: failed to apply balance blur", t)
@@ -292,11 +287,34 @@ internal class HyperOsKitBalanceController(
     }
 
     private fun invokeFadeInView(fragment: Any, view: View) {
-        try {
-            reflect.findMethod(fragment.javaClass, symbols.fadeInViewMethod, View::class.java)
-                ?.invoke(fragment, view)
-        } catch (t: Throwable) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: failed to invoke fade-in animation", t)
+        val fadeInMethod = reflect.schema.quickSwipe.fadeInView
+        if (fadeInMethod != null) {
+            try {
+                fadeInMethod.invoke(fragment, view)
+                return
+            } catch (t: Throwable) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: native fadeInView failed, using alpha fallback", t)
+            }
         }
+        try {
+            view.alpha = 0f
+            ObjectAnimator.ofFloat(view, View.ALPHA, 0f, 1f).apply {
+                startDelay = 300L
+                duration = 400L
+                start()
+            }
+        } catch (_: Throwable) {
+            view.alpha = 1f
+        }
+    }
+
+    companion object {
+        private const val ID_BALANCE_CONTAINER = "layout_balance_reminder"
+        private const val ID_BALANCE_TEXT_LAYOUT = "balance_text_layout"
+        private const val ID_BALANCE_TEXT = "balance_text"
+        private const val ID_BALANCE_TIPS = "layout_balance_reminder_tips"
+        private const val ID_POST_PAID_LAYOUT = "post_paid_card_layout"
+        private const val ID_RECHARGE_BUTTON = "btn_balance_reminder_recharge"
+        private const val ID_SWIPE_RES_VIEW = "swipe_card_res_view"
     }
 }

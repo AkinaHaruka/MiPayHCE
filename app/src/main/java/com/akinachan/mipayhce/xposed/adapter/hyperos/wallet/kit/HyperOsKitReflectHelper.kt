@@ -2,47 +2,104 @@ package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet.kit
 
 import android.app.Activity
 import android.content.Context
+import android.os.Bundle
 import android.view.View
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
-import java.lang.reflect.Field
+import com.akinachan.mipayhce.xposed.common.dexkit.ReflectionMatcher
 import java.lang.reflect.Method
 import java.util.Locale
 
-internal class HyperOsKitReflectHelper(private val symbols: HyperOsSymbols) {
+internal class HyperOsKitReflectHelper {
+
+    @Volatile
+    var schema: HyperOsWalletSchema = HyperOsWalletSchema.EMPTY
 
     fun extractCardInfo(stackItem: Any?): Any? {
         if (stackItem == null) return null
-        return try {
-            findMethod(stackItem.javaClass, "a")?.invoke(stackItem)
-        } catch (_: Throwable) {
-            null
-        } ?: getFieldAny(stackItem, symbols.stackItemCardFields)
+        val qs = schema.quickSwipe
+        qs.stackItemCardGetter?.let { getter ->
+            ReflectionMatcher.invokeMethod(stackItem, getter)?.let { return it }
+        }
+        qs.stackItemCardField?.let { field ->
+            ReflectionMatcher.getFieldValue(stackItem, field)?.let { return it }
+        }
+        return null
+    }
+
+    fun getActiveStackItem(fragment: Any?): Any? {
+        if (fragment == null) return null
+        val field = schema.quickSwipe.activeStackItemField ?: return null
+        return ReflectionMatcher.getFieldValue(fragment, field)
+    }
+
+    fun getStackList(fragment: Any?): List<*>? {
+        if (fragment == null) return null
+        val field = schema.quickSwipe.stackListField ?: return null
+        return ReflectionMatcher.getFieldValue(fragment, field) as? List<*>
+    }
+
+    fun getCardStackView(fragment: Any?): Any? {
+        if (fragment == null) return null
+        val field = schema.quickSwipe.cardStackViewField ?: return null
+        return ReflectionMatcher.getFieldValue(fragment, field)
+    }
+
+    fun getTopSlideView(fragment: Any?): View? {
+        if (fragment == null) return null
+        val field = schema.quickSwipe.topSlideViewField ?: return null
+        return ReflectionMatcher.getFieldValue(fragment, field) as? View
+    }
+
+    fun isShowingResult(fragment: Any?): Boolean {
+        if (fragment == null) return false
+        val field = schema.quickSwipe.showingResultField ?: return false
+        return (ReflectionMatcher.getFieldValue(fragment, field) as? Boolean) == true
+    }
+
+    fun isPaying(fragment: Any?): Boolean {
+        if (fragment == null) return false
+        val field = schema.quickSwipe.payingFlagField ?: return false
+        return (ReflectionMatcher.getFieldValue(fragment, field) as? Boolean) == true
     }
 
     fun resolveOuterFragment(listener: Any, fragmentClass: Class<*>): Any? {
-        var cls: Class<*>? = listener.javaClass
-        while (cls != null) {
-            for (field in cls.declaredFields) {
-                if (fragmentClass.isAssignableFrom(field.type)) {
-                    try {
-                        field.isAccessible = true
-                        return field.get(listener)
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-            cls = cls.superclass
-        }
-        return null
+        return ReflectionMatcher.getFieldValueByType(
+            target = listener,
+            fieldType = fragmentClass,
+            exact = false,
+            includeSuperclasses = true
+        )
     }
 
     fun resolveFragmentContext(fragment: Any?, fallbackContext: Context?): Context? {
         if (fragment == null) return fallbackContext
         (invokeNoArg(fragment, "getContext") as? Context)?.let { return it }
         (invokeNoArg(fragment, "getActivity") as? Context)?.let { return it }
-        (getFieldAny(fragment, symbols.fragmentAppContextFields) as? Context)?.let { return it }
+        val contextFields = ReflectionMatcher.findFieldsByType(
+            clazz = fragment.javaClass,
+            fieldType = Context::class.java,
+            exact = false,
+            isStatic = false,
+            includeSuperclasses = true
+        )
+        for (field in contextFields) {
+            val value = ReflectionMatcher.getFieldValue(fragment, field) as? Context
+            if (value != null) return value
+        }
         return fallbackContext
+    }
+
+    fun getFragmentRootView(fragment: Any?): View? {
+        if (fragment == null) return null
+        return invokeNoArg(fragment, "getView") as? View
+    }
+
+    fun findFragmentViewById(fragment: Any?, fallbackContext: Context?, idName: String): View? {
+        val rootView = getFragmentRootView(fragment) ?: return null
+        val ctx = resolveFragmentContext(fragment, fallbackContext) ?: rootView.context
+        val id = resId(ctx, idName, "id")
+        return if (id != 0) rootView.findViewById(id) else null
     }
 
     fun isFragmentViewReady(fragment: Any): Boolean {
@@ -58,7 +115,7 @@ internal class HyperOsKitReflectHelper(private val symbols: HyperOsSymbols) {
     }
 
     fun stackListContainsAid(fragment: Any, targetAid: String): Boolean {
-        val stackList = getFieldAny(fragment, symbols.stackListFields) as? List<*> ?: return false
+        val stackList = getStackList(fragment) ?: return false
         for (item in stackList) {
             val cardInfo = extractCardInfo(item) ?: continue
             val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
@@ -68,11 +125,8 @@ internal class HyperOsKitReflectHelper(private val symbols: HyperOsSymbols) {
     }
 
     fun isCardStackPoppedUp(cardStack: Any): Boolean {
-        return try {
-            (findMethod(cardStack.javaClass, "I")?.invoke(cardStack) as? Boolean) == true
-        } catch (_: Throwable) {
-            false
-        }
+        val method = schema.quickSwipe.cardStackIsPoppedUp ?: return false
+        return (ReflectionMatcher.invokeMethod(cardStack, method) as? Boolean) == true
     }
 
     fun invokeCardStackBottomY(cardStack: Any): Float? {
@@ -84,38 +138,50 @@ internal class HyperOsKitReflectHelper(private val symbols: HyperOsSymbols) {
     }
 
     fun invokeIsFlipTinyScreen(fragment: Any): Boolean {
-        return try {
-            (findMethod(fragment.javaClass, symbols.isFlipTinyScreenMethod)?.invoke(fragment) as? Boolean) == true
-        } catch (_: Throwable) {
-            false
-        }
+        val method = schema.quickSwipe.isFlipTinyScreen ?: return false
+        return (ReflectionMatcher.invokeMethod(fragment, method) as? Boolean) == true
     }
 
     fun invokeHciGetAid(hciEventInfo: Any?): String? {
         if (hciEventInfo == null) return null
-        return try {
-            findMethod(hciEventInfo.javaClass, "e")?.invoke(hciEventInfo) as? String
-        } catch (_: Throwable) {
-            null
-        } ?: (getFieldAny(hciEventInfo, listOf("a", "f11317a", "f11109a")) as? String)
+        val hci = schema.hci
+        hci.hciGetAid?.let { m ->
+            (ReflectionMatcher.invokeMethod(hciEventInfo, m) as? String)?.let { return it }
+        }
+        hci.hciAidField?.let { f ->
+            (ReflectionMatcher.getFieldValue(hciEventInfo, f) as? String)?.let { return it }
+        }
+        return null
     }
 
     fun invokeHciIsSuccess(hciEventInfo: Any?): Boolean {
         if (hciEventInfo == null) return false
-        return try {
-            (findMethod(hciEventInfo.javaClass, "i")?.invoke(hciEventInfo) as? Boolean) == true
-        } catch (_: Throwable) {
-            false
+        val hci = schema.hci
+        hci.hciIsSuccess?.let { m ->
+            (ReflectionMatcher.invokeMethod(hciEventInfo, m) as? Boolean)?.let { return it }
         }
+        hci.hciIsSuccessField?.let { f ->
+            return (ReflectionMatcher.getFieldValue(hciEventInfo, f) as? Boolean) == true
+        }
+        return false
     }
 
     fun invokeHciGetDescription(hciEventInfo: Any?): String? {
         if (hciEventInfo == null) return null
-        return try {
-            findMethod(hciEventInfo.javaClass, "b")?.invoke(hciEventInfo) as? String
-        } catch (_: Throwable) {
-            null
+        val hci = schema.hci
+        hci.hciGetDescription?.let { m ->
+            (ReflectionMatcher.invokeMethod(hciEventInfo, m) as? String)?.let { return it }
         }
+        hci.hciDescriptionField?.let { f ->
+            return ReflectionMatcher.getFieldValue(hciEventInfo, f) as? String
+        }
+        return null
+    }
+
+    fun invokeHciGetExtra(hciEventInfo: Any?): Bundle? {
+        if (hciEventInfo == null) return null
+        val method = schema.hci.hciGetExtra ?: return null
+        return ReflectionMatcher.invokeMethod(hciEventInfo, method) as? Bundle
     }
 
     fun formatBalanceReminder(ctx: Context, balanceFen: Long): String {
@@ -189,52 +255,6 @@ internal class HyperOsKitReflectHelper(private val symbols: HyperOsSymbols) {
     }
 
     fun findMethod(cls: Class<*>, name: String, vararg params: Class<*>): Method? {
-        var cur: Class<*>? = cls
-        while (cur != null) {
-            try {
-                return cur.getDeclaredMethod(name, *params).apply { isAccessible = true }
-            } catch (_: NoSuchMethodException) {
-                cur = cur.superclass
-            }
-        }
-        return null
-    }
-
-    fun findField(cls: Class<*>, names: List<String>): Field? {
-        for (name in names) {
-            var cur: Class<*>? = cls
-            while (cur != null) {
-                try {
-                    return cur.getDeclaredField(name).apply { isAccessible = true }
-                } catch (_: NoSuchFieldException) {
-                    cur = cur.superclass
-                }
-            }
-        }
-        return null
-    }
-
-    fun getFieldAny(target: Any?, names: List<String>): Any? {
-        if (target == null) return null
-        val field = findField(target.javaClass, names) ?: return null
-        return try {
-            field.get(target)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    fun getBooleanFieldAny(target: Any?, names: List<String>): Boolean {
-        return (getFieldAny(target, names) as? Boolean) == true
-    }
-
-    fun setFieldAny(target: Any, names: List<String>, value: Any?): Boolean {
-        val field = findField(target.javaClass, names) ?: return false
-        return try {
-            field.set(target, value)
-            true
-        } catch (_: Throwable) {
-            false
-        }
+        return ReflectionMatcher.findMethodByName(cls, name, *params)
     }
 }

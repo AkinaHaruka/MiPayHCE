@@ -1,12 +1,14 @@
 package com.akinachan.mipayhce.xposed.adapter
 
 import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSystemAdapter
+import com.akinachan.mipayhce.xposed.adapter.miui14.Miui14SystemAdapter
 import com.akinachan.mipayhce.xposed.core.port.SystemAdapter
 
 object SystemAdapterRegistry {
 
     private val registeredAdapters: List<SystemAdapter> by lazy {
         listOf(
+            Miui14SystemAdapter(),
             HyperOsSystemAdapter()
         )
     }

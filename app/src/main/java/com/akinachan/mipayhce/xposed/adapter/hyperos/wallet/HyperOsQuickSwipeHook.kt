@@ -3,29 +3,31 @@ package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet
 import android.app.Activity
 import android.content.Context
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.Icon
 import android.util.Log
 import android.view.View
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.common.dexkit.ReflectionMatcher
 import com.akinachan.mipayhce.xposed.core.port.ActivationMode
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import io.github.libxposed.api.XposedModule
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 internal class HyperOsQuickSwipeHook(
     private val module: XposedModule,
-    private val symbols: HyperOsSymbols,
     private val renderer: HyperOsSlideViewRenderer
 ) {
-    fun install(classLoader: ClassLoader, listener: WalletEventListener) {
+    fun install(
+        classLoader: ClassLoader,
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        notification: HyperOsWalletSchema.NotificationSymbols,
+        listener: WalletEventListener
+    ) {
         hookSlideViewRender(classLoader, listener)
         hookSettingsPreferenceIcons(classLoader, listener)
-        hookSimpleSwipeNotificationIcon(classLoader, listener)
-        hookCardRequiresFingerprint(classLoader, listener)
-        hookCardActivation(classLoader, listener)
+        hookSimpleSwipeNotificationIcon(notification, listener)
+        hookCardRequiresFingerprint(quickSwipe, listener)
+        hookCardActivation(quickSwipe, listener)
         hookDeactivationLifecycle(classLoader, listener)
     }
 
@@ -33,9 +35,13 @@ internal class HyperOsQuickSwipeHook(
         try {
             val slideViewClass = classLoader.loadClass("com.miui.tsmclient.ui.widget.SlideView")
             val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
-            val method = slideViewClass.declaredMethods.firstOrNull { m ->
-                m.parameterTypes.size == 1 && m.parameterTypes[0] == cardInfoClass
-            } ?: return
+            val method = ReflectionMatcher.findMethodBySignature(
+                clazz = slideViewClass,
+                paramTypes = listOf(cardInfoClass),
+                exactParams = true,
+                isStatic = false,
+                includeSuperclasses = false
+            ) ?: return
 
             module.hook(method).intercept { chain ->
                 val cardInfo = chain.getArg(0)
@@ -56,22 +62,47 @@ internal class HyperOsQuickSwipeHook(
     }
 
     private fun hookSettingsPreferenceIcons(classLoader: ClassLoader, listener: WalletEventListener) {
-        val preferenceTargets = listOf(
-            "com.miui.tsmclient.ui.widget.ServerIconRadioButtonPreference" to "f1",
-            "com.miui.tsmclient.ui.widget.ExtendTextPreference" to symbols.extendTextPrefIconMethod
+        val preferenceClasses = listOf(
+            "com.miui.tsmclient.ui.widget.ServerIconRadioButtonPreference",
+            "com.miui.tsmclient.ui.widget.ExtendTextPreference"
         )
-        for ((className, methodName) in preferenceTargets) {
+        for (className in preferenceClasses) {
             try {
                 val prefClass = classLoader.loadClass(className)
-                val loadIconMethod = prefClass.getDeclaredMethod(
-                    methodName,
-                    String::class.java,
-                    Int::class.javaPrimitiveType
-                )
-                val getContextMethod = findPreferenceMethod(prefClass, "n", emptyArray())
-                    ?: findPreferenceMethod(prefClass, "getContext", emptyArray())
-                val setIconMethod = findPreferenceMethod(prefClass, "C0", arrayOf(Drawable::class.java))
-                    ?: findPreferenceMethod(prefClass, "setIcon", arrayOf(Drawable::class.java))
+                val loadIconMethod = ReflectionMatcher.findMethodBySignature(
+                    clazz = prefClass,
+                    returnType = Void.TYPE,
+                    paramTypes = listOf(String::class.java, Int::class.javaPrimitiveType!!),
+                    exactReturn = true,
+                    exactParams = true,
+                    isStatic = false,
+                    includeSuperclasses = false
+                ) ?: run {
+                    module.log(Log.WARN, MiPayHceModule.TAG, "No (String, int) icon loader on $className")
+                    continue
+                }
+
+                // Resolve Preference.getContext() (() -> Context) & setIcon(Drawable) ((Drawable) -> void) structurally
+                val getContextMethod = ReflectionMatcher.findMethodByName(prefClass, "getContext")
+                    ?: ReflectionMatcher.findMethodBySignature(
+                        clazz = prefClass,
+                        returnType = Context::class.java,
+                        paramTypes = emptyList(),
+                        exactReturn = true,
+                        exactParams = true,
+                        isStatic = false,
+                        includeSuperclasses = true
+                    )
+                val setIconMethod = ReflectionMatcher.findMethodByName(prefClass, "setIcon", Drawable::class.java)
+                    ?: ReflectionMatcher.findMethodBySignature(
+                        clazz = prefClass,
+                        returnType = Void.TYPE,
+                        paramTypes = listOf(Drawable::class.java),
+                        exactReturn = true,
+                        exactParams = true,
+                        isStatic = false,
+                        includeSuperclasses = true
+                    )
 
                 module.hook(loadIconMethod).intercept { chain ->
                     val aid = chain.getArg(0) as? String
@@ -101,19 +132,18 @@ internal class HyperOsQuickSwipeHook(
         }
     }
 
-    private fun hookSimpleSwipeNotificationIcon(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val utilClass = classLoader.loadClass(symbols.simpleSwipeUtilClass)
-            val callbackClass = classLoader.loadClass("${symbols.simpleSwipeUtilClass}\$c")
-            val onSuccessMethod = callbackClass.getDeclaredMethod("c", Icon::class.java)
-                .apply { isAccessible = true }
+    private fun hookSimpleSwipeNotificationIcon(
+        notification: HyperOsWalletSchema.NotificationSymbols,
+        listener: WalletEventListener
+    ) {
+        val loadMethod = notification.simpleSwipeLoadIcon
+        val onSuccessMethod = notification.simpleSwipeCallbackOnSuccess
+        if (loadMethod == null || onSuccessMethod == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "Simple Swipe notification icon loader not resolved; skipping")
+            return
+        }
 
-            val loadMethod = utilClass.getDeclaredMethod(
-                "c",
-                Context::class.java,
-                String::class.java,
-                callbackClass
-            )
+        try {
             module.hook(loadMethod).intercept { chain ->
                 val ctx = chain.getArg(0) as? Context
                 val aid = chain.getArg(1) as? String
@@ -133,9 +163,7 @@ internal class HyperOsQuickSwipeHook(
                 }
             }
 
-            try {
-                val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
-                val preloadMethod = utilClass.getDeclaredMethod("n", Context::class.java, cardInfoClass)
+            notification.simpleSwipePreload?.let { preloadMethod ->
                 module.hook(preloadMethod).intercept { chain ->
                     val cardInfo = chain.getArg(1)
                     val mAid = cardInfo?.let { ReflectUtils.getField(it, "mAid") as? String }
@@ -144,7 +172,6 @@ internal class HyperOsQuickSwipeHook(
                     }
                     chain.proceed()
                 }
-            } catch (_: NoSuchMethodException) {
             }
 
             module.log(Log.INFO, MiPayHceModule.TAG, "Installed Simple Swipe notification icon hook")
@@ -153,20 +180,23 @@ internal class HyperOsQuickSwipeHook(
         }
     }
 
-    private fun hookCardRequiresFingerprint(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
-            val method = try {
-                fragmentClass.getDeclaredMethod(symbols.requiresFingerprintMethod)
-            } catch (_: NoSuchMethodException) {
-                return
-            }
+    private fun hookCardRequiresFingerprint(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
+        val method = quickSwipe.requiresFingerprint
+        val activeItemField = quickSwipe.activeStackItemField
+        if (method == null || activeItemField == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "SwitchCardFragment requiresFingerprint not resolved; skipping")
+            return
+        }
 
+        try {
             module.hook(method).intercept { chain ->
                 val fragmentObj = chain.thisObject ?: return@intercept chain.proceed()
-                val stackItem = ReflectUtils.getField(fragmentObj, symbols.activeStackItemField)
+                val stackItem = ReflectionMatcher.getFieldValue(fragmentObj, activeItemField)
                     ?: return@intercept chain.proceed()
-                val cardInfo = extractCardInfo(stackItem) ?: return@intercept chain.proceed()
+                val cardInfo = extractCardInfo(stackItem, quickSwipe) ?: return@intercept chain.proceed()
 
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
                 if (aid == null || !listener.isVirtualCard(aid)) {
@@ -180,30 +210,21 @@ internal class HyperOsQuickSwipeHook(
                 needFp
             }
         } catch (t: Throwable) {
-            module.log(
-                Log.ERROR,
-                MiPayHceModule.TAG,
-                "Failed to hook SwitchCardFragment.${symbols.requiresFingerprintMethod}()",
-                t
-            )
+            module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to hook SwitchCardFragment requiresFingerprint", t)
         }
     }
 
-    private fun hookCardActivation(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
-            val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
-            val activateMethod = try {
-                fragmentClass.getDeclaredMethod(symbols.activateCardMethod, cardInfoClass)
-            } catch (_: NoSuchMethodException) {
-                fragmentClass.declaredMethods.firstOrNull { m ->
-                    Modifier.isPrivate(m.modifiers) &&
-                        m.returnType == Void.TYPE &&
-                        m.parameterTypes.size == 1 &&
-                        m.parameterTypes[0] == cardInfoClass
-                }
-            } ?: return
+    private fun hookCardActivation(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
+        val activateMethod = quickSwipe.activateCard
+        if (activateMethod == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "SwitchCardFragment activateCard not resolved; skipping")
+            return
+        }
 
+        try {
             module.hook(activateMethod).intercept { chain ->
                 val cardInfo = chain.getArg(0) ?: return@intercept chain.proceed()
                 val aid = ReflectUtils.getField(cardInfo, "mAid") as? String
@@ -258,27 +279,15 @@ internal class HyperOsQuickSwipeHook(
         }
     }
 
-    private fun extractCardInfo(stackItem: Any): Any? {
-        try {
-            stackItem.javaClass.getDeclaredMethod("a").apply { isAccessible = true }.invoke(stackItem)?.let {
-                return it
-            }
-        } catch (_: Throwable) {
+    private fun extractCardInfo(
+        stackItem: Any,
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols
+    ): Any? {
+        quickSwipe.stackItemCardGetter?.let { getter ->
+            ReflectionMatcher.invokeMethod(stackItem, getter)?.let { return it }
         }
-        for (fieldName in symbols.stackItemCardFields) {
-            ReflectUtils.getField(stackItem, fieldName)?.let { return it }
-        }
-        return null
-    }
-
-    private fun findPreferenceMethod(cls: Class<*>, name: String, params: Array<Class<*>>): Method? {
-        var cur: Class<*>? = cls
-        while (cur != null) {
-            try {
-                return cur.getDeclaredMethod(name, *params).apply { isAccessible = true }
-            } catch (_: NoSuchMethodException) {
-                cur = cur.superclass
-            }
+        quickSwipe.stackItemCardField?.let { field ->
+            ReflectionMatcher.getFieldValue(stackItem, field)?.let { return it }
         }
         return null
     }

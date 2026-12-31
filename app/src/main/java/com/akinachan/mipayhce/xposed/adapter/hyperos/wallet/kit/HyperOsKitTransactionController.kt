@@ -11,9 +11,10 @@ import android.widget.RemoteViews
 import android.widget.TextView
 import com.akinachan.mipayhce.data.constants.SharedConstants
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
 import com.akinachan.mipayhce.xposed.adapter.hyperos.wallet.HyperOsSyntheticCardFactory
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
+import com.akinachan.mipayhce.xposed.common.dexkit.ReflectionMatcher
 import com.akinachan.mipayhce.xposed.core.port.TransactionResultData
 import com.akinachan.mipayhce.xposed.core.port.WalletEventListener
 import io.github.libxposed.api.XposedModule
@@ -21,7 +22,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class HyperOsKitTransactionController(
     private val module: XposedModule,
-    private val symbols: HyperOsSymbols,
     private val reflect: HyperOsKitReflectHelper,
     private val appContextProvider: () -> Context?,
     private val hostClassLoaderProvider: () -> ClassLoader?,
@@ -29,9 +29,9 @@ internal class HyperOsKitTransactionController(
 ) {
     private val pendingForegroundResults = ConcurrentHashMap<String, TransactionResultData>()
 
-    fun install(classLoader: ClassLoader, listener: WalletEventListener) {
-        hookShowHciResult(classLoader, listener)
-        hookSimpleSwipeNotification(classLoader, listener)
+    fun install(schema: HyperOsWalletSchema, listener: WalletEventListener) {
+        hookShowHciResult(schema.quickSwipe, listener)
+        hookSimpleSwipeNotification(schema.notification, listener)
     }
 
     fun showTransactionResultUi(
@@ -45,7 +45,7 @@ internal class HyperOsKitTransactionController(
             reflect.stackListContainsAid(fragment, result.cardId)
         ) {
             val ctx = reflect.resolveFragmentContext(fragment, appContextProvider())
-            val hciEventInfo = buildSyntheticHciEventInfo(classLoader, ctx, listener, result)
+            val hciEventInfo = buildSyntheticHciEventInfo(ctx, listener, result)
             if (hciEventInfo != null && showInForeground(fragment, result, hciEventInfo)) {
                 return true
             }
@@ -54,12 +54,17 @@ internal class HyperOsKitTransactionController(
         return showInBackground(classLoader, listener, result)
     }
 
-    private fun hookShowHciResult(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
-            val hciClass = classLoader.loadClass(CLASS_HCI_EVENT_INFO)
-            val showMethod = reflect.findMethod(fragmentClass, symbols.showHciResultMethod, hciClass) ?: return
+    private fun hookShowHciResult(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
+        val showMethod = quickSwipe.showHciResult
+        if (showMethod == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: SwitchCardFragment showHciResult not resolved; skipping")
+            return
+        }
 
+        try {
             module.hook(showMethod).intercept { chain ->
                 val result = chain.proceed()
                 val fragment = chain.thisObject ?: return@intercept result
@@ -83,7 +88,7 @@ internal class HyperOsKitTransactionController(
 
     private fun applyForegroundResultDecorations(fragment: Any, req: TransactionResultData) {
         try {
-            val topSlideView = ReflectUtils.getField(fragment, symbols.topSlideViewField) as? View ?: return
+            val topSlideView = reflect.getTopSlideView(fragment) ?: return
             val ctx = reflect.resolveFragmentContext(fragment, appContextProvider()) ?: topSlideView.context
 
             val tradeAmountId = reflect.resId(ctx, "trade_amount", "id")
@@ -116,23 +121,16 @@ internal class HyperOsKitTransactionController(
     }
 
     private fun showInForeground(fragment: Any, req: TransactionResultData, hciEventInfo: Any): Boolean {
+        val showMethod = reflect.schema.quickSwipe.showHciResult ?: return false
         return try {
             pendingForegroundResults[req.cardId] = req
-            val topSlideView = ReflectUtils.getField(fragment, symbols.topSlideViewField)
+            val topSlideView = reflect.getTopSlideView(fragment)
             if (topSlideView != null) {
-                try {
-                    reflect.findMethod(topSlideView.javaClass, "b")?.invoke(topSlideView)
-                } catch (_: Throwable) {
+                // Hide previous footer via R.id.footer_view (equivalent to SlideView.hideFooterView)
+                val footerId = reflect.resId(topSlideView.context, "footer_view", "id")
+                if (footerId != 0) {
+                    topSlideView.findViewById<View>(footerId)?.visibility = View.GONE
                 }
-            }
-            val showMethod = reflect.findMethod(
-                fragment.javaClass,
-                symbols.showHciResultMethod,
-                hciEventInfo.javaClass
-            )
-            if (showMethod == null) {
-                pendingForegroundResults.remove(req.cardId)
-                return false
             }
             showMethod.invoke(fragment, hciEventInfo)
             true
@@ -149,7 +147,7 @@ internal class HyperOsKitTransactionController(
         req: TransactionResultData
     ): Boolean {
         val ctx = appContextProvider() ?: return false
-        val hciEventInfo = buildSyntheticHciEventInfo(classLoader, ctx, listener, req) ?: return false
+        val hciEventInfo = buildSyntheticHciEventInfo(ctx, listener, req) ?: return false
         val cardInfo = resolveSyntheticCardInfo(classLoader, ctx, listener, req.cardId)
         if (cardInfo != null) {
             val balanceFen = req.currentBalanceFen ?: listener.getBalanceOverlay(req.cardId)?.balanceFen
@@ -158,9 +156,9 @@ internal class HyperOsKitTransactionController(
             }
         }
 
-        val islandAvailable = isIslandSimpleSwipeAvailable(classLoader, ctx)
+        val islandAvailable = isIslandSimpleSwipeAvailable(ctx)
         if (islandAvailable && cardInfo != null) {
-            if (invokeSimpleSwipeNotification(classLoader, ctx, cardInfo, hciEventInfo)) {
+            if (invokeSimpleSwipeNotification(ctx, cardInfo, hciEventInfo)) {
                 return true
             }
         }
@@ -170,7 +168,7 @@ internal class HyperOsKitTransactionController(
         }
 
         if (cardInfo != null) {
-            return invokeSimpleSwipeNotification(classLoader, ctx, cardInfo, hciEventInfo)
+            return invokeSimpleSwipeNotification(ctx, cardInfo, hciEventInfo)
         }
         return false
     }
@@ -197,21 +195,16 @@ internal class HyperOsKitTransactionController(
         }
     }
 
-    private fun hookSimpleSwipeNotification(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val utilClass = classLoader.loadClass(symbols.simpleSwipeUtilClass)
-            val cardInfoClass = classLoader.loadClass(CLASS_CARD_INFO)
-            val hciClass = classLoader.loadClass(CLASS_HCI_EVENT_INFO)
+    private fun hookSimpleSwipeNotification(
+        notification: HyperOsWalletSchema.NotificationSymbols,
+        listener: WalletEventListener
+    ) {
+        if (notification.simpleSwipeUtilClass == null) {
+            return
+        }
 
-            // m(Context, CardInfo, HciEventInfo) -> title
-            val titleMethod = reflect.findMethod(
-                utilClass,
-                "m",
-                Context::class.java,
-                cardInfoClass,
-                hciClass
-            )
-            if (titleMethod != null) {
+        try {
+            notification.simpleSwipeTitle?.let { titleMethod ->
                 module.hook(titleMethod).intercept { chain ->
                     val ctx = chain.getArg(0) as? Context ?: return@intercept chain.proceed()
                     val cardInfo = chain.getArg(1) ?: return@intercept chain.proceed()
@@ -224,15 +217,7 @@ internal class HyperOsKitTransactionController(
                 }
             }
 
-            // l(Context, CardInfo, HciEventInfo) -> subtitle
-            val subtitleMethod = reflect.findMethod(
-                utilClass,
-                "l",
-                Context::class.java,
-                cardInfoClass,
-                hciClass
-            )
-            if (subtitleMethod != null) {
+            notification.simpleSwipeSubtitle?.let { subtitleMethod ->
                 module.hook(subtitleMethod).intercept { chain ->
                     val ctx = chain.getArg(0) as? Context ?: return@intercept chain.proceed()
                     val cardInfo = chain.getArg(1) ?: return@intercept chain.proceed()
@@ -245,16 +230,7 @@ internal class HyperOsKitTransactionController(
                 }
             }
 
-            // d(Context, CardInfo, HciEventInfo, Icon) -> RemoteViews
-            val rvMethod = reflect.findMethod(
-                utilClass,
-                "d",
-                Context::class.java,
-                cardInfoClass,
-                hciClass,
-                Icon::class.java
-            )
-            if (rvMethod != null) {
+            notification.simpleSwipeRemoteViews?.let { rvMethod ->
                 module.hook(rvMethod).intercept { chain ->
                     val ctx = chain.getArg(0) as? Context ?: return@intercept chain.proceed()
                     val cardInfo = chain.getArg(1) ?: return@intercept chain.proceed()
@@ -363,38 +339,47 @@ internal class HyperOsKitTransactionController(
     }
 
     private fun buildSyntheticHciEventInfo(
-        classLoader: ClassLoader,
         ctx: Context?,
         listener: WalletEventListener,
         req: TransactionResultData
     ): Any? {
+        val hci = reflect.schema.hci
+        val nonTxEnum = hci.hciNonTransactionEnum ?: return null
         return try {
-            val hciClass = classLoader.loadClass(CLASS_HCI_EVENT_INFO)
-            val typeEnumClass = classLoader.loadClass("$CLASS_HCI_EVENT_INFO\$b")
-            val nonTxEnum = typeEnumClass.enumConstants
-                ?.firstOrNull { (it as Enum<*>).name == "NonTransaction" }
-                ?: return null
-
-            val ctor = hciClass.getDeclaredConstructor(String::class.java, typeEnumClass)
-                .apply { isAccessible = true }
-            val instance = ctor.newInstance(req.cardId, nonTxEnum)
-
-            reflect.setFieldAny(instance, listOf("b", "f11318b", "f11110b"), System.currentTimeMillis())
-            reflect.setFieldAny(
-                instance,
-                listOf("c", "f11319c", "f11111c"),
-                if (req.hasAmount) reflect.clampIntFen(req.amountFen) else 0
-            )
+            val amountInt = if (req.hasAmount) reflect.clampIntFen(req.amountFen) else 0
             val balanceFen = req.currentBalanceFen ?: listener.getBalanceOverlay(req.cardId)?.balanceFen
-            if (balanceFen != null) {
-                reflect.setFieldAny(instance, listOf("d", "f11320d", "f11112d"), reflect.clampIntFen(balanceFen))
+            val balanceInt = balanceFen?.let { reflect.clampIntFen(it) } ?: 0
+
+            val instance = if (hci.hciFiveArgCtor != null && hci.hciTypeField != null) {
+                val created = hci.hciFiveArgCtor.newInstance(
+                    req.cardId,
+                    System.currentTimeMillis(),
+                    amountInt,
+                    balanceInt,
+                    false
+                )
+                ReflectionMatcher.setFieldValue(created, hci.hciTypeField, nonTxEnum)
+                created
+            } else if (hci.hciTwoArgCtor != null) {
+                hci.hciTwoArgCtor.newInstance(req.cardId, nonTxEnum)
+            } else {
+                return null
             }
 
-            reflect.findMethod(hciClass, "C", java.lang.Boolean.TYPE)?.invoke(instance, req.success)
+            if (hci.hciSetSuccess != null) {
+                hci.hciSetSuccess.invoke(instance, req.success)
+            } else if (hci.hciIsSuccessField != null) {
+                ReflectionMatcher.setFieldValue(instance, hci.hciIsSuccessField, req.success)
+            }
+
             val statusText = req.message.ifBlank {
                 if (ctx != null) reflect.defaultTransactionStatus(ctx, req.success) else ""
             }
-            reflect.findMethod(hciClass, "l", String::class.java)?.invoke(instance, statusText)
+            if (hci.hciSetDescription != null) {
+                hci.hciSetDescription.invoke(instance, statusText)
+            } else if (hci.hciDescriptionField != null) {
+                ReflectionMatcher.setFieldValue(instance, hci.hciDescriptionField, statusText)
+            }
 
             val extra = Bundle().apply {
                 putBoolean(KIT_EXTRA_SYNTHETIC_TX, true)
@@ -403,7 +388,7 @@ internal class HyperOsKitTransactionController(
                 putLong(KIT_EXTRA_AMOUNT_FEN, req.amountFen)
                 putString(KIT_EXTRA_MESSAGE, req.message)
             }
-            reflect.findMethod(hciClass, "z", Bundle::class.java)?.invoke(instance, extra)
+            hci.hciSetExtra?.invoke(instance, extra)
             instance
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "TsmKit: failed to construct HciEventInfo", t)
@@ -412,11 +397,7 @@ internal class HyperOsKitTransactionController(
     }
 
     private fun extractKitMetaFromHci(hciEventInfo: Any, aid: String): TransactionResultData? {
-        val bundle = try {
-            reflect.findMethod(hciEventInfo.javaClass, "c")?.invoke(hciEventInfo) as? Bundle
-        } catch (_: Throwable) {
-            null
-        } ?: return null
+        val bundle = reflect.invokeHciGetExtra(hciEventInfo) ?: return null
         if (!bundle.getBoolean(KIT_EXTRA_SYNTHETIC_TX, false)) {
             return null
         }
@@ -450,10 +431,9 @@ internal class HyperOsKitTransactionController(
         return HyperOsSyntheticCardFactory.create(module, classLoader, descriptor)
     }
 
-    private fun isIslandSimpleSwipeAvailable(classLoader: ClassLoader, ctx: Context): Boolean {
+    private fun isIslandSimpleSwipeAvailable(ctx: Context): Boolean {
+        val method = reflect.schema.notification.islandManagerIsAvailable ?: return false
         return try {
-            val cls = classLoader.loadClass(symbols.islandManagerClass)
-            val method = cls.getDeclaredMethod("a", Context::class.java).apply { isAccessible = true }
             (method.invoke(null, ctx) as? Boolean) == true
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: failed to query IslandManager", t)
@@ -462,21 +442,12 @@ internal class HyperOsKitTransactionController(
     }
 
     private fun invokeSimpleSwipeNotification(
-        classLoader: ClassLoader,
         ctx: Context,
         cardInfo: Any,
         hciEventInfo: Any
     ): Boolean {
+        val method = reflect.schema.notification.simpleSwipeShow ?: return false
         return try {
-            val utilClass = classLoader.loadClass(symbols.simpleSwipeUtilClass)
-            val cardInfoClass = classLoader.loadClass(CLASS_CARD_INFO)
-            val hciClass = classLoader.loadClass(CLASS_HCI_EVENT_INFO)
-            val method = utilClass.getDeclaredMethod(
-                "e",
-                Context::class.java,
-                cardInfoClass,
-                hciClass
-            ).apply { isAccessible = true }
             method.invoke(null, ctx, cardInfo, hciEventInfo)
             true
         } catch (t: Throwable) {
@@ -486,9 +457,6 @@ internal class HyperOsKitTransactionController(
     }
 
     companion object {
-        const val CLASS_HCI_EVENT_INFO = "com.miui.tsmclient.hcievent.HciEventInfo"
-        const val CLASS_CARD_INFO = "com.miui.tsmclient.entity.CardInfo"
-
         private const val KIT_EXTRA_SYNTHETIC_TX = "kit_synthetic_tx"
         private const val KIT_EXTRA_SUCCESS = "kit_success"
         private const val KIT_EXTRA_HAS_AMOUNT = "kit_has_amount"

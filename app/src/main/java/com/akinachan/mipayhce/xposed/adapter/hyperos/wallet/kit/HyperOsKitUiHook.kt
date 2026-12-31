@@ -2,12 +2,10 @@ package com.akinachan.mipayhce.xposed.adapter.hyperos.wallet.kit
 
 import android.app.Application
 import android.content.Context
-import android.location.Location
-import android.os.Bundle
 import android.util.Log
 import android.view.View
 import com.akinachan.mipayhce.xposed.MiPayHceModule
-import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSymbols
+import com.akinachan.mipayhce.xposed.adapter.hyperos.resolve.HyperOsWalletSchema
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.core.port.BalanceOverlayData
 import com.akinachan.mipayhce.xposed.core.port.TransactionResultData
@@ -17,7 +15,7 @@ import java.lang.ref.WeakReference
 
 internal class HyperOsKitUiHook(
     private val module: XposedModule,
-    private val symbols: HyperOsSymbols
+    private val onContextCaptured: (Context) -> Unit = {}
 ) {
     @Volatile
     private var appContext: Context? = null
@@ -31,35 +29,37 @@ internal class HyperOsKitUiHook(
     @Volatile
     private var activeFragmentRef: WeakReference<Any>? = null
 
-    private val reflect = HyperOsKitReflectHelper(symbols)
+    private val reflect = HyperOsKitReflectHelper()
 
     private val balanceController = HyperOsKitBalanceController(
         module = module,
-        symbols = symbols,
         reflect = reflect,
         appContextProvider = { appContext },
-        hostClassLoaderProvider = { hostClassLoader },
         activeFragmentProvider = { activeFragmentRef?.get() }
     )
 
     private val transactionController = HyperOsKitTransactionController(
         module = module,
-        symbols = symbols,
         reflect = reflect,
         appContextProvider = { appContext },
         hostClassLoaderProvider = { hostClassLoader },
         activeFragmentProvider = { activeFragmentRef?.get() }
     )
 
-    fun install(classLoader: ClassLoader, listener: WalletEventListener) {
+    fun install(
+        classLoader: ClassLoader,
+        schema: HyperOsWalletSchema,
+        listener: WalletEventListener
+    ) {
         hostClassLoader = classLoader
         eventListener = listener
+        reflect.schema = schema
 
         hookContextCapture(classLoader, listener)
-        hookSwitchCardFragmentLifecycle(classLoader, listener)
-        balanceController.install(classLoader, listener)
-        hookUploadHciEventGuard(classLoader, listener)
-        transactionController.install(classLoader, listener)
+        hookSwitchCardFragmentLifecycle(schema.quickSwipe, listener)
+        balanceController.install(schema.quickSwipe, listener)
+        hookUploadHciEventGuard(schema.hci, listener)
+        transactionController.install(schema, listener)
     }
 
     fun updateCardBalanceUi(cardId: String, overlay: BalanceOverlayData?) {
@@ -113,16 +113,18 @@ internal class HyperOsKitUiHook(
         }
     }
 
-    private fun hookSwitchCardFragmentLifecycle(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val fragmentClass = classLoader.loadClass(symbols.switchCardFragmentClass)
+    private fun hookSwitchCardFragmentLifecycle(
+        quickSwipe: HyperOsWalletSchema.QuickSwipeSymbols,
+        listener: WalletEventListener
+    ) {
+        val fragmentClass = quickSwipe.switchCardFragmentClass
+        if (fragmentClass == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: SwitchCardFragment not resolved; skipping lifecycle hooks")
+            return
+        }
 
-            val onViewCreated = reflect.findMethod(
-                fragmentClass,
-                symbols.onViewCreatedMethod,
-                View::class.java,
-                Bundle::class.java
-            )
+        try {
+            val onViewCreated = quickSwipe.onViewCreated
             if (onViewCreated != null) {
                 module.hook(onViewCreated).intercept { chain ->
                     val result = chain.proceed()
@@ -138,11 +140,7 @@ internal class HyperOsKitUiHook(
                     result
                 }
             } else {
-                module.log(
-                    Log.WARN,
-                    MiPayHceModule.TAG,
-                    "TsmKit: missing ${symbols.switchCardFragmentClass}.${symbols.onViewCreatedMethod}(View, Bundle)"
-                )
+                module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: SwitchCardFragment onViewCreated not resolved")
             }
 
             val onDestroyView = reflect.findMethod(fragmentClass, "onDestroyView")
@@ -160,18 +158,16 @@ internal class HyperOsKitUiHook(
         }
     }
 
-    private fun hookUploadHciEventGuard(classLoader: ClassLoader, listener: WalletEventListener) {
+    private fun hookUploadHciEventGuard(
+        hci: HyperOsWalletSchema.HciSymbols,
+        listener: WalletEventListener
+    ) {
+        val uploadMethod = hci.uploadHciEventMethod
+        if (uploadMethod == null) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: UploadHciEventWorker method not resolved; skipping guard")
+            return
+        }
         try {
-            val workerClass = classLoader.loadClass(symbols.uploadHciEventWorkerClass)
-            val hciClass = classLoader.loadClass(HyperOsKitTransactionController.CLASS_HCI_EVENT_INFO)
-            val cardInfoClass = classLoader.loadClass(HyperOsKitTransactionController.CLASS_CARD_INFO)
-            val uploadMethod = workerClass.getDeclaredMethod(
-                symbols.uploadHciEventMethod,
-                Context::class.java,
-                hciClass,
-                cardInfoClass,
-                Location::class.java
-            )
             module.hook(uploadMethod).intercept { chain ->
                 val hciEventInfo = chain.getArg(1)
                 val cardInfo = chain.getArg(2)
@@ -190,6 +186,7 @@ internal class HyperOsKitUiHook(
     private fun captureContext(ctx: Context, listener: WalletEventListener) {
         val applicationContext = ctx.applicationContext ?: ctx
         appContext = applicationContext
+        onContextCaptured(applicationContext)
         listener.onWalletContextReady(applicationContext)
     }
 }

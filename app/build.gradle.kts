@@ -13,8 +13,8 @@ android {
         applicationId = "com.akinachan.mipayhce"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "3.1.1"
+        versionCode = 14
+        versionName = "3.2.0"
 
         buildConfigField("int", "EXTEND_PROTOCOL_MIN_VERSION", "2")
         buildConfigField("int", "EXTEND_PROTOCOL_MAX_VERSION", "2")
@@ -67,6 +67,9 @@ dependencies {
     // libxposed API 102
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
+
+    // DexKit (dynamic runtime DEX analysis for obfuscated symbol resolution)
+    implementation("org.luckypray:dexkit:2.3.1")
 
     // Core & Lifecycle
     implementation("androidx.core:core-ktx:1.15.0")

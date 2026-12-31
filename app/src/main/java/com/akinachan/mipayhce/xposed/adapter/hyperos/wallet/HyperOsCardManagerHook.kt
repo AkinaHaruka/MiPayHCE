@@ -14,15 +14,7 @@ internal class HyperOsCardManagerHook(private val module: XposedModule) {
     private var baseResponseCtor: Constructor<*>? = null
 
     fun install(classLoader: ClassLoader, listener: WalletEventListener) {
-        try {
-            val responseClass = classLoader.loadClass("com.miui.tsmclient.model.h")
-            baseResponseCtor = responseClass.getDeclaredConstructor(
-                Int::class.javaPrimitiveType,
-                Array<Any>::class.java
-            ).apply { isAccessible = true }
-        } catch (t: Throwable) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to resolve BaseResponse(int, Object[])", t)
-        }
+        resolveBaseResponseConstructor(classLoader)
 
         hookHasCard(classLoader, listener)
         hookGetAll(classLoader, listener)
@@ -30,6 +22,43 @@ internal class HyperOsCardManagerHook(private val module: XposedModule) {
         hookEditorPutGuards(classLoader, listener)
         hookManagerPutGuards(classLoader, listener)
         hookWriteAndCloudOperations(classLoader, listener)
+    }
+
+    private fun resolveBaseResponseConstructor(classLoader: ClassLoader) {
+        try {
+            val managerClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfoManager")
+            val cardInfoClass = classLoader.loadClass("com.miui.tsmclient.entity.CardInfo")
+            val probeSignatures = listOf(
+                "updateCards" to arrayOf(cardInfoClass),
+                "updateCards" to arrayOf(cardInfoClass, Bundle::class.java),
+                "deleteCard" to arrayOf(cardInfoClass, Bundle::class.java),
+                "update" to arrayOf(cardInfoClass, Bundle::class.java),
+                "issue" to arrayOf(cardInfoClass, Bundle::class.java)
+            )
+            var responseClass: Class<*>? = null
+            for ((name, params) in probeSignatures) {
+                val ret = try {
+                    managerClass.getDeclaredMethod(name, *params).returnType
+                } catch (_: NoSuchMethodException) {
+                    null
+                }
+                if (ret != null && ret != Void.TYPE && !ret.isPrimitive && ret != Any::class.java) {
+                    responseClass = ret
+                    break
+                }
+            }
+            if (responseClass == null) {
+                module.log(Log.WARN, MiPayHceModule.TAG, "Failed to infer BaseResponse type from CardInfoManager")
+                return
+            }
+            baseResponseCtor = responseClass.getDeclaredConstructor(
+                Int::class.javaPrimitiveType,
+                Array<Any>::class.java
+            ).apply { isAccessible = true }
+            module.log(Log.INFO, MiPayHceModule.TAG, "Resolved BaseResponse dynamically: ${responseClass.name}")
+        } catch (t: Throwable) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to resolve BaseResponse(int, Object[])", t)
+        }
     }
 
     private fun hookHasCard(classLoader: ClassLoader, listener: WalletEventListener) {
