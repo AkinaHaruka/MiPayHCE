@@ -39,9 +39,28 @@ object NciNativeBridge {
         }
     }
 
+    /**
+     * Installs/toggles a PLT/GOT hook on ce_select_t4t() in libnfc-nci so that
+     * CE_T4T_STATUS_WILDCARD_AID_SELECTED (0x40) is pre-set when enabled, allowing
+     * non-SELECT-AID first APDUs (e.g. 00 A4 00 00 02 3F 00) to reach HostEmulationManager.
+     * Returns 0 on success, -100 if native library failed to load,
+     * or negative error code if symbol/relocation lookup or mprotect failed.
+     */
+    fun setCeT4tWildcardPreselect(enabled: Boolean): Int {
+        if (!loaded) return -100
+        return try {
+            nativeSetCeT4tWildcardPreselect(enabled)
+        } catch (_: Throwable) {
+            -101
+        }
+    }
+
     @JvmStatic
     private external fun nativeSetUid(uidBytes: ByteArray?): Int
 
     @JvmStatic
     private external fun nativeSetAts(atsBytes: ByteArray?): Int
+
+    @JvmStatic
+    private external fun nativeSetCeT4tWildcardPreselect(enabled: Boolean): Int
 }

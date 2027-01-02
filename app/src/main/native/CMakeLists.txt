@@ -2,9 +2,12 @@ cmake_minimum_required(VERSION 3.22.1)
 project(mipayhce_nci LANGUAGES C CXX)
 
 add_library(mipayhce_nci SHARED
+    nci/nci_elf_utils.cpp
+    nci/nci_plt_hook.cpp
     nci/nci_symbol_resolver.cpp
     nci/nci_uid_controller.cpp
     nci/nci_ats_controller.cpp
+    nci/nci_ce_t4t_controller.cpp
     jni/nci_jni_bridge.cpp
 )
 

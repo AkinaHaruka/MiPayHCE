@@ -12,6 +12,7 @@ interface NfcInjectionPort {
 
     fun setCustomUid(uidBytes: ByteArray?): Int = NciNativeBridge.setUid(uidBytes)
     fun setCustomAts(atsBytes: ByteArray?): Int = NciNativeBridge.setAts(atsBytes)
+    fun setCeT4tWildcardPreselect(enabled: Boolean): Int = NciNativeBridge.setCeT4tWildcardPreselect(enabled)
     fun resetRadioIdentity(reason: String) {}
     fun onDefaultCardRfActivated(target: ActiveHceTarget) {}
 }

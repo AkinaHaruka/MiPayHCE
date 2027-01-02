@@ -40,6 +40,9 @@ class NfcFeatureController(
     @Volatile
     private var activeRfTarget: ActiveHceTarget? = null
 
+    @Volatile
+    private var lastCeT4tWildcardPreselect: Boolean? = null
+
     private val receiverRegistered = AtomicBoolean(false)
     private val wakeHelper = EnhanceHceWakeHelper(module)
 
@@ -59,6 +62,7 @@ class NfcFeatureController(
         module = module,
         isSystemWalletSelected = { nfcPort.isSystemWalletSelected() },
         onApplyTarget = { target, reason ->
+            syncCeT4tWildcardPreselect(true)
             executeOrDeferRoutingAction(reason) {
                 val effectiveTarget = stateManager.currentValidTarget() ?: target
                 resetSession()
@@ -67,16 +71,19 @@ class NfcFeatureController(
             }
         },
         onRestoreDefault = { reason ->
+            syncCeT4tWildcardPreselect(false)
             executeOrDeferRoutingAction("restore:$reason") {
                 resetSession()
                 nfcPort.reapplyRouting(RoutingAction.RESTORE_DEFAULT, "restore:$reason")
             }
         },
         onSuspendToNativeWallet = { reason ->
+            syncCeT4tWildcardPreselect(false)
             cancelPendingAndResetSession()
             nfcPort.resetRadioIdentity(reason)
         },
         onEffectiveTargetChanged = { prev, next ->
+            syncCeT4tWildcardPreselect(next != null)
             if (prev != null) {
                 kitRuntimeHub.onCardDeselected(prev.syntheticAid, prev.serviceKey)
             }
@@ -251,6 +258,22 @@ class NfcFeatureController(
             pendingPostSessionAction = null
         }
         resetSession()
+    }
+
+    private fun syncCeT4tWildcardPreselect(enabled: Boolean) {
+        if (lastCeT4tWildcardPreselect == enabled) return
+        val rc = try {
+            nfcPort.setCeT4tWildcardPreselect(enabled)
+        } catch (t: Throwable) {
+            module.log(Log.WARN, MiPayHceModule.TAG, "Failed to update CE_T4T wildcard preselect ($enabled)", t)
+            return
+        }
+        if (rc == 0) {
+            lastCeT4tWildcardPreselect = enabled
+            module.log(Log.INFO, MiPayHceModule.TAG, "CE_T4T wildcard preselect -> $enabled (rc=0)")
+        } else {
+            module.log(Log.WARN, MiPayHceModule.TAG, "CE_T4T wildcard preselect -> $enabled failed (rc=$rc)")
+        }
     }
 
     private fun preBindTarget(target: ActiveHceTarget) {

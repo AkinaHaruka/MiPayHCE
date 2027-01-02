@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "nci/nci_ats_controller.h"
+#include "nci/nci_ce_t4t_controller.h"
 #include "nci/nci_params.h"
 #include "nci/nci_uid_controller.h"
 
@@ -49,4 +50,13 @@ Java_com_akinachan_mipayhce_xposed_common_nfc_NciNativeBridge_nativeSetAts(
     uint8_t buf[mipayhce::nci::kMaxAtsPayloadBytes] = {0};
     env->GetByteArrayRegion(ats_bytes, 0, jlen, reinterpret_cast<jbyte*>(buf));
     return static_cast<jint>(mipayhce::nci::set_listen_a_ats(buf, static_cast<size_t>(jlen)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_akinachan_mipayhce_xposed_common_nfc_NciNativeBridge_nativeSetCeT4tWildcardPreselect(
+    JNIEnv* /* env */,
+    jclass /* clazz */,
+    jboolean enabled
+) {
+    return static_cast<jint>(mipayhce::nci::set_ce_t4t_wildcard_preselect(enabled == JNI_TRUE));
 }
