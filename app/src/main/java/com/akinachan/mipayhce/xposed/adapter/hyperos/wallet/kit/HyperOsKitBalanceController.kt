@@ -194,7 +194,7 @@ internal class HyperOsKitBalanceController(
         }
         container.visibility = View.VISIBLE
 
-        applyBalanceBlur(ctx, container)
+        applyBalanceBlur(fragment, ctx, container)
 
         reflect.findFragmentViewById(fragment, ctx, ID_BALANCE_TEXT_LAYOUT)?.visibility = View.VISIBLE
         reflect.findFragmentViewById(fragment, ctx, ID_POST_PAID_LAYOUT)?.visibility = View.GONE
@@ -274,13 +274,30 @@ internal class HyperOsKitBalanceController(
         }
     }
 
-    private fun applyBalanceBlur(ctx: Context, container: View) {
+    private fun applyBalanceBlur(fragment: Any, ctx: Context, container: View) {
         val qs = reflect.schema.quickSwipe
-        val getInstance = qs.blurManagerGetInstance ?: return
-        val apply = qs.blurManagerApply ?: return
         try {
-            val instance = getInstance.invoke(null) ?: return
-            apply.invoke(instance, ctx, container)
+            qs.fragmentApplyBlur?.let {
+                it.invoke(fragment, container)
+                return
+            }
+            val getBlur = qs.fragmentGetBlurManager
+            val apply = qs.blurManagerApply
+            if (getBlur != null && apply != null) {
+                val instance = getBlur.invoke(fragment)
+                if (instance != null) {
+                    apply.invoke(instance, ctx, container)
+                    return
+                }
+            }
+            val getInstance = qs.blurManagerGetInstance
+            if (getInstance != null && apply != null) {
+                val instance = getInstance.invoke(null)
+                if (instance != null) {
+                    apply.invoke(instance, ctx, container)
+                    return
+                }
+            }
         } catch (t: Throwable) {
             module.log(Log.WARN, MiPayHceModule.TAG, "TsmKit: failed to apply balance blur", t)
         }

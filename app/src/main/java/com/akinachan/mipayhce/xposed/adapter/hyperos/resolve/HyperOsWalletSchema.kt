@@ -75,7 +75,9 @@ internal data class HyperOsWalletSchema(
         val rechargeOnValidClick: Method? = null,
         val blurManagerClass: Class<*>? = null,
         val blurManagerGetInstance: Method? = null,
-        val blurManagerApply: Method? = null
+        val blurManagerApply: Method? = null,
+        val fragmentApplyBlur: Method? = null,
+        val fragmentGetBlurManager: Method? = null
     )
 
     data class NotificationSymbols(

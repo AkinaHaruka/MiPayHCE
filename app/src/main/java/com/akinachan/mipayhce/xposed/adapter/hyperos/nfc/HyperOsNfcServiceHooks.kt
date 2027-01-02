@@ -31,6 +31,8 @@ internal class HyperOsNfcServiceHooks(
     private var walletSwitchBypass: Boolean = false
 
     private val bypassDefaultSeSpoof = ThreadLocal<Boolean>()
+    private val deviceHostRoutingHook = HyperOsDeviceHostRoutingHook(module)
+    private val seRoutingBridge = HyperOsSeRoutingBridge(module)
 
     fun install(classLoader: ClassLoader, listener: NfcEventListener) {
         try {
@@ -82,7 +84,21 @@ internal class HyperOsNfcServiceHooks(
                 }
             }
 
-            hookSeRoutingBridge(classLoader, nfcServiceClass, listener)
+            seRoutingBridge.install(
+                classLoader = classLoader,
+                nfcServiceClass = nfcServiceClass,
+                listener = listener,
+                runBypassingDefaultSeSpoof = { block ->
+                    bypassDefaultSeSpoof.set(true)
+                    try {
+                        block()
+                    } finally {
+                        bypassDefaultSeSpoof.remove()
+                    }
+                },
+                setWalletSwitchBypass = { bypass -> walletSwitchBypass = bypass },
+                isSystemWalletSelected = ::isSystemWalletSelected
+            )
 
             nfcServiceClass.declaredMethods.firstOrNull {
                 it.name == "GetDefaultRouteEntry" && it.parameterTypes.isEmpty()
@@ -111,6 +127,18 @@ internal class HyperOsNfcServiceHooks(
             }?.let { m ->
                 module.hook(m).intercept { chain ->
                     if (listener.getActiveTarget() != null) {
+                        deviceHostRoutingHook.ensureInstalled(chain.thisObject)
+                        if (deviceHostRoutingHook.isInstalled) {
+                            return@intercept deviceHostRoutingHook.withForcedHostRouting {
+                                val res = chain.proceed()
+                                module.log(
+                                    Log.INFO,
+                                    MiPayHceModule.TAG,
+                                    "Applied HOST Protocol + Tech routing via native setRoutingEntry rewrite"
+                                )
+                                res
+                            }
+                        }
                         routingExecutor.applyHostProtocolAndTechRouting(chain.thisObject)
                         return@intercept null
                     }
@@ -133,6 +161,33 @@ internal class HyperOsNfcServiceHooks(
                         }
                     }
                     result
+                }
+            }
+
+            nfcServiceClass.declaredMethods.firstOrNull {
+                it.name == "routeAids" &&
+                    it.parameterTypes.size == 4 &&
+                    it.parameterTypes[0] == String::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[3] == Int::class.javaPrimitiveType
+            }?.let { m ->
+                module.hook(m).intercept { chain ->
+                    if (listener.getActiveTarget() != null) {
+                        val aid = chain.getArg(0) as? String
+                        if (aid != null && aid.isEmpty()) {
+                            val aidInfo = (chain.getArg(2) as? Int) ?: AospNfcRoutingConstants.AID_INFO_PREFIX
+                            return@intercept chain.proceed(
+                                arrayOf<Any?>(
+                                    "",
+                                    AospNfcRoutingConstants.ROUTE_HOST,
+                                    aidInfo,
+                                    AospNfcRoutingConstants.POWER_STATE_HOST_ALL
+                                )
+                            )
+                        }
+                    }
+                    chain.proceed()
                 }
             }
 
@@ -168,132 +223,10 @@ internal class HyperOsNfcServiceHooks(
         }
     }
 
-    private fun hookSeRoutingBridge(
-        classLoader: ClassLoader,
-        nfcServiceClass: Class<*>,
-        listener: NfcEventListener
-    ) {
-        var getSeRoutingHooked = false
-        var setSeRoutingHooked = false
-
-        try {
-            val miNfcAdapterClass = classLoader.loadClass("com.android.nfc.NfcService\$MiNfcAdapterService")
-            val (nextGet, nextSet) = tryHookSeRoutingMethods(
-                miNfcAdapterClass,
-                getSeRoutingHooked,
-                setSeRoutingHooked,
-                listener
-            )
-            getSeRoutingHooked = nextGet
-            setSeRoutingHooked = nextSet
-        } catch (t: Throwable) {
-            module.log(
-                Log.WARN,
-                MiPayHceModule.TAG,
-                "Direct MiNfcAdapterService lookup failed, falling back to declaredClasses",
-                t
-            )
-        }
-
-        if (!getSeRoutingHooked || !setSeRoutingHooked) {
-            for (innerClass in nfcServiceClass.declaredClasses) {
-                try {
-                    val (nextGet, nextSet) = tryHookSeRoutingMethods(
-                        innerClass,
-                        getSeRoutingHooked,
-                        setSeRoutingHooked,
-                        listener
-                    )
-                    getSeRoutingHooked = nextGet
-                    setSeRoutingHooked = nextSet
-                } catch (_: Throwable) {
-                }
-                if (getSeRoutingHooked && setSeRoutingHooked) break
-            }
-        }
-
-        if (!getSeRoutingHooked) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "getSeRouting() not found in NfcService inner classes")
-        }
-        if (!setSeRoutingHooked) {
-            module.log(Log.WARN, MiPayHceModule.TAG, "setSeRouting(int) not found in NfcService inner classes")
-        }
-    }
-
-    /**
-     * External callers (e.g. MiNfcAdapter.getSeRouting() from com.miui.tsmclient) must see
-     * the real system default wallet setting, otherwise DoubleClickActivity prompts to set
-     * Mi Wallet as default. Also observe setSeRouting(int) so switching to HCE Wallet
-     * suspends MiPayHCE and restores native Android behavior (routing, UID/ATS, RF_ON).
-     */
-    private fun tryHookSeRoutingMethods(
-        candidateClass: Class<*>,
-        getHooked: Boolean,
-        setHooked: Boolean,
-        listener: NfcEventListener
-    ): Pair<Boolean, Boolean> {
-        var nextGetHooked = getHooked
-        var nextSetHooked = setHooked
-
-        if (!nextGetHooked) {
-            candidateClass.declaredMethods.firstOrNull {
-                it.name == "getSeRouting" && it.parameterTypes.isEmpty()
-            }?.let { getSeRouting ->
-                module.hook(getSeRouting).intercept { chain ->
-                    bypassDefaultSeSpoof.set(true)
-                    try {
-                        chain.proceed()
-                    } finally {
-                        bypassDefaultSeSpoof.remove()
-                    }
-                }
-                nextGetHooked = true
-                module.log(
-                    Log.INFO,
-                    MiPayHceModule.TAG,
-                    "Installed getSeRouting() bypass on ${candidateClass.simpleName}"
-                )
-            }
-        }
-
-        if (!nextSetHooked) {
-            candidateClass.declaredMethods.firstOrNull {
-                it.name == "setSeRouting" &&
-                    it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0] == Int::class.javaPrimitiveType
-            }?.let { setSeRouting ->
-                module.hook(setSeRouting).intercept { chain ->
-                    val seId = (chain.getArg(0) as? Int) ?: -1
-                    walletSwitchBypass = true
-                    val result = try {
-                        chain.proceed()
-                    } finally {
-                        walletSwitchBypass = false
-                    }
-                    val nowMiWallet = isSystemWalletSelected()
-                    module.log(
-                        Log.INFO,
-                        MiPayHceModule.TAG,
-                        "System wallet changed: seId=$seId, isMiWallet=$nowMiWallet"
-                    )
-                    listener.onSystemWalletChanged(nowMiWallet)
-                    result
-                }
-                nextSetHooked = true
-                module.log(
-                    Log.INFO,
-                    MiPayHceModule.TAG,
-                    "Installed setSeRouting(int) listener on ${candidateClass.simpleName}"
-                )
-            }
-        }
-
-        return nextGetHooked to nextSetHooked
-    }
-
     private fun captureNfcService(instance: Any?, args: List<Any?>, listener: NfcEventListener) {
         if (instance != null) {
             nfcServiceInstance = instance
+            deviceHostRoutingHook.ensureInstalled(instance)
         }
         val ctx = args.firstOrNull { it is Context } as? Context
             ?: instance?.let { ReflectUtils.getField(it, "mContext") as? Context }

@@ -1,16 +1,20 @@
 package com.akinachan.mipayhce.xposed.adapter.hyperos.nfc
 
 import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.akinachan.mipayhce.data.model.NfcHexUtils
 import com.akinachan.mipayhce.xposed.MiPayHceModule
 import com.akinachan.mipayhce.xposed.adapter.aosp.AospNfcRoutingConstants
+import com.akinachan.mipayhce.xposed.adapter.hyperos.HyperOsSystemAdapter
 import com.akinachan.mipayhce.xposed.common.ReflectUtils
 import com.akinachan.mipayhce.xposed.core.nfc.state.ActiveHceTarget
 import com.akinachan.mipayhce.xposed.core.port.RoutingAction
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class HyperOsNfcRoutingExecutor(
@@ -73,10 +77,11 @@ internal class HyperOsNfcRoutingExecutor(
                 AospNfcRoutingConstants.ROUTE_HOST,
                 AospNfcRoutingConstants.POWER_STATE_HOST_ALL
             )
-            // Type 1 = tech route, Value 7 = Tech A/B/F, Route = 0 (HOST), Power = 0x39 (matches setDefaultWallet(0))
+            // Tech route type: HyperOS 4 (Android 17) uses type 4; HyperOS 3 uses type 1
+            val techType = if (HyperOsSystemAdapter.isHyperOs4OrHigher()) 4 else 1
             setRoutingEntry.invoke(
                 deviceHost,
-                1,
+                techType,
                 7,
                 AospNfcRoutingConstants.ROUTE_HOST,
                 AospNfcRoutingConstants.POWER_STATE_HOST_ALL
@@ -85,7 +90,7 @@ internal class HyperOsNfcRoutingExecutor(
                 Log.INFO,
                 MiPayHceModule.TAG,
                 "Applied HOST Protocol(ISO-DEP) + Tech(A/B/F) routing " +
-                    "(power=0x${AospNfcRoutingConstants.POWER_STATE_HOST_ALL.toString(16)}, nci=$nciVersion)"
+                    "(techType=$techType, power=0x${AospNfcRoutingConstants.POWER_STATE_HOST_ALL.toString(16)}, nci=$nciVersion)"
             )
         } catch (t: Throwable) {
             module.log(Log.ERROR, MiPayHceModule.TAG, "Failed to apply HOST protocol/tech routing", t)
@@ -247,7 +252,37 @@ internal class HyperOsNfcRoutingExecutor(
                 module.log(Log.WARN, MiPayHceModule.TAG, "Failed to send MSG_TECH_AUTO_RECOVERY", t)
             }
         }
+        val handler = ReflectUtils.getField(instance, "mHandler") as? Handler
+        if (isActivate && deviceHost != null) {
+            val applyEmptyAidRoute = Runnable {
+                try {
+                    val setEmptyAidRoute = deviceHost.javaClass.methods.firstOrNull { m ->
+                        m.name == "setEmptyAidRoute" &&
+                            m.parameterTypes.size == 1 &&
+                            m.parameterTypes[0] == Int::class.javaPrimitiveType
+                    }
+                    setEmptyAidRoute?.invoke(deviceHost, AospNfcRoutingConstants.HOST_DEFAULT_ROUTE_ENTRY)
+                } catch (t: Throwable) {
+                    module.log(Log.WARN, MiPayHceModule.TAG, "Failed to call setEmptyAidRoute(0x0039)", t)
+                }
+            }
+            if (handler != null) {
+                handler.post(applyEmptyAidRoute)
+            } else {
+                applyEmptyAidRoute.run()
+            }
+        }
         commitRoutingMethod?.invoke(instance)
+        if (handler != null && handler.looper != Looper.myLooper()) {
+            val latch = CountDownLatch(1)
+            if (handler.post { latch.countDown() }) {
+                try {
+                    latch.await(HANDLER_DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
     }
 
     private fun applyRadioIdentityWithDiscoveryPause(
@@ -323,5 +358,6 @@ internal class HyperOsNfcRoutingExecutor(
     companion object {
         private const val MSG_TECH_AUTO_RECOVERY = 1001
         private const val DISCOVERY_PAUSE_SLEEP_MS = 30L
+        private const val HANDLER_DRAIN_TIMEOUT_MS = 500L
     }
 }

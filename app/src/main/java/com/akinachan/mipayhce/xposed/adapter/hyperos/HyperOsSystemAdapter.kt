@@ -53,6 +53,20 @@ class HyperOsSystemAdapter : SystemAdapter {
         private const val PROP_HYPER_OS_VERSION_CODE = "ro.mi.os.version.code"
         private const val PROP_MIUI_VERSION = "ro.miui.ui.version.name"
         private const val HYPER_OS_MIUI_ALIAS = "V816"
+        private val OS_MAJOR_REGEX = Regex("^OS(\\d+)", RegexOption.IGNORE_CASE)
+
+        internal fun isHyperOs4OrHigher(): Boolean {
+            val code = readSystemProperty(PROP_HYPER_OS_VERSION_CODE).toIntOrNull()
+            if (code != null) {
+                return code >= 4
+            }
+            val major = OS_MAJOR_REGEX.find(readSystemProperty(PROP_HYPER_OS_VERSION))
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (major != null) {
+                return major >= 4
+            }
+            return Build.VERSION.SDK_INT >= 37
+        }
 
         private fun readSystemProperty(key: String): String {
             return try {

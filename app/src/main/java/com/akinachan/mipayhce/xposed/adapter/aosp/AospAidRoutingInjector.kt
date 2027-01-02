@@ -62,8 +62,19 @@ class AospAidRoutingInjector(private val module: XposedModule) {
                     }
                 }
 
+                val prevRouteMap = ReflectUtils.getField(manager, "mRouteForAid") as? Map<*, *>
+                val wasCleared = prevRouteMap == null || prevRouteMap.isEmpty()
+                val prevDefaultRoute = ReflectUtils.getField(manager, "mDefaultRoute") as? Int
+                val defaultRouteChanged =
+                    prevDefaultRoute != null && prevDefaultRoute != AospNfcRoutingConstants.ROUTE_HOST
+                if (defaultRouteChanged) {
+                    ReflectUtils.setField(manager, "mDefaultRoute", AospNfcRoutingConstants.ROUTE_HOST)
+                    ReflectUtils.setField(manager, "mPowerEmptyAid", -1)
+                }
+
                 val force = (chain.getArg(1) as? Boolean) ?: false
-                chain.proceed(arrayOf<Any?>(modifiedMap, force))
+                val effectiveForce = force || wasCleared || defaultRouteChanged
+                chain.proceed(arrayOf<Any?>(modifiedMap, effectiveForce))
             }
             module.log(Log.INFO, MiPayHceModule.TAG, "Installed AOSP AidRoutingManager hooks")
         } catch (t: Throwable) {
